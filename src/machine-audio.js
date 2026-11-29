@@ -43,9 +43,11 @@ export function createMachineAudio(context) {
     return filter;
   }
 
-  function noiseLoop(frequency, q, offset, cutoff) {
+  function noiseLoop(frequency, q, offset, { low, high } = {}) {
     const output = gain(0);
-    const destination = cutoff ? band('lowpass', cutoff, 0, output) : output;
+    let destination = output;
+    if (high) destination = band('lowpass', high, 0, destination);
+    if (low) destination = band('highpass', low, 0, destination);
     const filter = band('bandpass', frequency, q, destination);
     const source = context.createBufferSource();
     source.buffer = noise;
@@ -57,7 +59,7 @@ export function createMachineAudio(context) {
 
   const x = motor(76);
   const y = motor(54);
-  const air = noiseLoop(630, 1.15, 0, 1050);
+  const air = noiseLoop(1130, 1.15, 0, { low: 760, high: 1800 });
   const slide = noiseLoop(660, 0.95, 1.4);
   const targets = new Map();
 
@@ -77,8 +79,8 @@ export function createMachineAudio(context) {
       ease(y.frequency, 54 + ySpeed * 97);
       ease(x.level, 0.059 * Math.sqrt(xSpeed));
       ease(y.level, 0.075 * Math.sqrt(ySpeed) * (1 - 0.54 * slideSpeed));
-      if (airSpeed) ease(air.frequency, (velocity.z < 0 ? 560 : 665) + airSpeed * 80, 0.12);
-      ease(air.level, 0.09 * airSpeed ** 0.72, airSpeed ? 0.11 : 0.17);
+      if (airSpeed) ease(air.frequency, (velocity.z < 0 ? 1050 : 1200) + airSpeed * 110, 0.05);
+      ease(air.level, 0.07 * airSpeed ** 0.72, airSpeed ? 0.07 : 0.006);
       ease(slide.frequency, 535 + slideSpeed * 455, 0.02);
       ease(slide.level, 0.30 * Math.sqrt(slideSpeed), 0.02);
     },
