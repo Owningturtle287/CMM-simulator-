@@ -2,6 +2,7 @@ import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
 import { Machine, masterStylus, workpiece } from '../src/machine.js';
 import { defaultPlan, inspectionBlocker, inspectionResults, practicePlan, runInspection, savedPlan } from '../src/inspection.js';
+import { alignedPoint, alignmentFrame, defaultAlignment, manualAlignmentFromPoints } from '../src/alignment.js';
 
 test('the practice inspection uses the mounted stylus offset and records fixture and machine coordinates', () => {
   const machine = new Machine();
@@ -56,4 +57,38 @@ test('saved plans restore supported features and a valid clearance', () => {
   assert.equal(savedPlan(null), null);
   assert.deepEqual(savedPlan({ name: ' Test ', clearance: -4, features: { point: true }, checks: { variation: true } }),
     { ...defaultPlan(), name: 'Test', features: { point: true, plane: false } });
+});
+
+test('base alignment uses defined datums for reporting and migrates the reference block preset', () => {
+  const legacy = savedPlan({ ...practicePlan(), alignment: undefined, aligned: true });
+  assert.equal(legacy.alignment.preset, true);
+  assert.equal(alignmentFrame(defaultAlignment(), { point: false, plane: false }), null);
+
+  const plan = practicePlan();
+  plan.alignment = { ...defaultAlignment(), spatial: 'plane', spatialAxis: '+Z',
+    planar: 'fixture-y', planarAxis: '+X', x: 'point', y: 'point', z: 'plane' };
+  assert.equal(alignmentFrame(plan.alignment, { ...plan.features, point: false }), null);
+  const machine = new Machine();
+  machine.speed = 100;
+  const run = runInspection(machine, plan);
+  for (let i = 0; i < 1000 && machine.plan; i++) machine.update(.05, {});
+  assert.equal(run.state, 'complete');
+  assert.equal(run.nominalHeight, 0);
+  assert.ok(Math.abs(run.samples[1].x + 57) < 1e-9);
+  assert.ok(Math.abs(run.samples[1].y - 56) < 1e-9);
+  assert.equal(run.samples[1].z, 0);
+  assert.equal(inspectionResults(run)[0].pass, true);
+});
+
+test('manual base alignment uses two distinct saved touches on the block top', () => {
+  const first = { x: workpiece.x - 20, y: workpiece.y, z: workpiece.top, kind: 'Measurement' };
+  const second = { ...first, y: first.y + 50 };
+  assert.equal(manualAlignmentFromPoints([first, first, { ...second, kind: 'Intermediate' }]), null);
+  const measured = manualAlignmentFromPoints([first, second]);
+  assert.ok(measured);
+  const plan = savedPlan({ ...practicePlan(), alignment: { ...defaultAlignment(), manual: true, measured } });
+  const relative = alignedPoint(second, alignmentFrame(plan.alignment, plan.features), true);
+  assert.equal(relative.x, 50);
+  assert.ok(Math.abs(relative.y) < 1e-9);
+  assert.equal(relative.z, 0);
 });

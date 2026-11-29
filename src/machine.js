@@ -13,6 +13,7 @@ export const rackSeat = rack.plate - stylusLength;
 export const rackSlide = rackSeat + rack.latchGap;
 const acceleration = 830;
 const magnetMotion = 0.14;
+const rackCoverStart = rack.y - 117;
 const masterMount = 38.5;
 const masterLength = 63.5;
 export const masterStylus = {
@@ -40,7 +41,7 @@ const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
 export const worldPosition = ({ x, y, z }) => [(x - frame.originX) / 1000, z / 1000, (frame.originY - y) / 1000];
 
 export function rackCoverOpening(y) {
-  return clamp((y - (rack.y - 117)) / 94, 0, 1);
+  return clamp((y - rackCoverStart) / 94, 0, 1);
 }
 
 export function orientJog({ x = 0, y = 0, z = 0 }, side) {
@@ -99,7 +100,9 @@ export class Machine {
 
 
   get rackSlideSpeed() {
-    return this.plan?.steps[this.plan.index]?.rackSlide ? Math.abs(this.velocity.y) : 0;
+    if (!this.plan?.steps[this.plan.index]?.rackSlide) return 0;
+    const contact = clamp((this.position.y - rackCoverStart) / 14, 0, 1);
+    return Math.abs(this.velocity.y) * contact;
   }
 
   get adapterTransfer() {

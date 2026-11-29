@@ -1,8 +1,10 @@
-import { axes, ports, stylusLabel, workpiece } from './machine.js';
+import { axes, ports, stylusLabel } from './machine.js';
 import { icon } from './icons.js';
 import { clearanceLimits, defaultPlan, heightTolerance, inspectionBlocker, inspectionResults, practicePlan, runInspection, savedPlan } from './inspection.js';
 import { createInspectionView } from './inspection-view.js';
 import { formatInches, millimetersPerInch } from './calibration.js';
+import { alignmentFrame } from './alignment.js';
+import { baseAlignmentLayout, setupBaseAlignment } from './base-alignment.js';
 
 const sections = {
   cmm: ['CMM', 'wrench'], plan: ['Measurement Plan', 'planSheet'],
@@ -21,12 +23,13 @@ function row(key, glyph, label, detail = '') {
   return `<li><button type="button" data-inspection-node="${key}">${icon(glyph)}<span>${label}</span>${detail}</button></li>`;
 }
 
-const expandablePlanRows = ['alignment', 'clearance', 'strategy', 'temperature'];
+const expandablePlanRows = ['clearance', 'strategy', 'temperature'];
 
 function planRow(key, glyph, label, detail = '', lamp = false) {
   const expansion = expandablePlanRows.includes(key) ? `aria-expanded="false" aria-controls="inspection-plan-${key}"` : '';
   const binding = key === 'rotary' ? 'disabled' : `data-inspection-node="${key}"`;
-  return `<button type="button" class="measurement-plan-row" ${binding} ${expansion}>
+  const popup = key === 'alignment' ? 'aria-haspopup="dialog" aria-controls="base-alignment-dialog"' : '';
+  return `<button type="button" class="measurement-plan-row" ${binding} ${expansion} ${popup}>
     <span class="measurement-plan-state">${lamp ? `<i class="inspection-lamp" id="inspection-plan-${key}-lamp" aria-hidden="true"></i>` : ''}</span>
     <span class="measurement-plan-icon">${icon(glyph)}</span>
     <span class="measurement-plan-label">${label}${detail}</span>
@@ -97,10 +100,6 @@ export function workstationLayout() {
               </label>
               <div class="measurement-plan-list">
                 ${planRow('alignment', 'alignmentSettings', 'Base / Start Alignment', '<small id="inspection-align-state"></small>', true)}
-                <div class="node-properties measurement-plan-detail" id="inspection-plan-alignment" data-inspection-properties="alignment" hidden>
-                  <label class="inspection-check"><input type="checkbox" id="inspection-align"> Use reference block alignment</label>
-                  <p>XY origin at block center. Z zero at the granite.</p>
-                </div>
                 ${planRow('rotary', 'rotarySettings', 'Rotary Table', '<small>Requires rotary table</small>', true)}
                 ${planRow('clearance', 'clearanceSettings', 'Clearance Plane', '<small id="inspection-clearance-state"></small>', true)}
                 <div class="node-properties measurement-plan-detail" id="inspection-plan-clearance" data-inspection-properties="clearance" hidden>
@@ -125,7 +124,7 @@ export function workstationLayout() {
                 row('height', 'height', checkNames.height) + row('variation', 'range', checkNames.variation) +
                 '<li id="inspection-no-checks" class="tree-empty">Define a characteristic from the ribbon.</li>')}
               <div class="node-properties" data-inspection-properties="height" hidden>
-                <h3>Top height</h3><p>${formatInches(workpiece.top)} ± ${formatInches(heightTolerance)} in from Z zero. Uses the point or the mean plane height.</p>
+                <h3>Top height</h3><p>The top surface is checked against its nominal height in the active alignment, with a ±${formatInches(heightTolerance)} in tolerance.</p>
                 <button type="button" class="inspection-inline" data-inspection-action="remove-height">Remove characteristic</button>
               </div>
               <div class="node-properties" data-inspection-properties="variation" hidden>
@@ -186,7 +185,8 @@ export function workstationLayout() {
       <label for="cmm-speed-control">Speed override</label><output id="inspection-speed" for="cmm-speed-control">35%</output>
       <input id="cmm-speed-control" type="range" data-speed min="0" max="100" value="35">
     </div>
-  </dialog>`;
+  </dialog>
+  ${baseAlignmentLayout()}`;
 }
 
 export function setupWorkstation(machine, close, releaseInputs) {
@@ -206,7 +206,11 @@ export function setupWorkstation(machine, close, releaseInputs) {
   const settings = document.querySelector('#cmm-settings-dialog');
   const settingsReadout = Object.fromEntries(['drives', 'mode', 'fixture', 'speed'].map(id => [id, settings.querySelector(`#inspection-${id}`)]));
   const planInput = query('#inspection-name');
-  const align = query('#inspection-align');
+  const baseAlignment = setupBaseAlignment(machine, (alignment, feedback) => {
+    plan.alignment = alignment;
+    notice = feedback;
+    syncPlan();
+  }, () => dialog.close());
   const clearance = query('#inspection-clearance');
   const message = query('#inspection-message');
   const resultPanel = query('#inspection-results');
@@ -270,17 +274,18 @@ export function setupWorkstation(machine, close, releaseInputs) {
     text(query('#inspection-check-count'), String(checks));
     query('#inspection-no-features').hidden = Boolean(features);
     query('#inspection-no-checks').hidden = Boolean(checks);
-    text(query('#inspection-align-state'), plan.aligned ? plan.name.trim() || 'Reference block alignment' : 'Unset');
+    const aligned = Boolean(alignmentFrame(plan.alignment, plan.features));
+    text(query('#inspection-align-state'), aligned ? plan.alignment.name || plan.name.trim() || 'Base alignment' : 'Unset');
     text(query('#inspection-strategy-state'), [
       plan.features.point ? 'Top point · 1 touch' : '',
       plan.features.plane ? 'Top plane · 4 touches' : '',
     ].filter(Boolean).join(' • ') || 'Add a feature to see its probing strategy.');
-    lamp(planLamps.alignment, plan.aligned ? 'ready' : 'fault');
+    lamp(planLamps.alignment, aligned ? 'ready' : 'fault');
     lamp(planLamps.temperature, 'motion');
     const validClearance = plan.clearance >= clearanceLimits.min && plan.clearance <= clearanceLimits.max;
     text(query('#inspection-clearance-state'), validClearance ? `${formatInches(plan.clearance)} in` : 'Unset');
     lamp(planLamps.clearance, validClearance ? 'ready' : 'fault');
-    lamp(query('#inspection-tab-lamp-plan'), plan.aligned && validClearance ? 'ready' : 'fault');
+    lamp(query('#inspection-tab-lamp-plan'), aligned && validClearance ? 'ready' : 'fault');
     lamp(query('#inspection-tab-lamp-checks'), checks ? 'ready' : 'off');
   }
 
@@ -290,7 +295,6 @@ export function setupWorkstation(machine, close, releaseInputs) {
     run = null;
     notice = feedback;
     planInput.value = plan.name;
-    align.checked = plan.aligned;
     clearance.value = formatInches(plan.clearance);
     syncPlan();
     showPane('plan');
@@ -380,6 +384,11 @@ export function setupWorkstation(machine, close, releaseInputs) {
   }
   for (const [name, btn] of Object.entries(nodes)) {
     btn.addEventListener('click', () => {
+      if (name === 'alignment') {
+        releaseInputs();
+        baseAlignment.open(plan);
+        return;
+      }
       if (name === 'feature-editor') {
         showPane('features');
         query('#inspection-tab-features').focus();
@@ -393,7 +402,6 @@ export function setupWorkstation(machine, close, releaseInputs) {
     });
   }
   planInput.addEventListener('input', () => { plan.name = planInput.value; notice = ''; syncPlan(); });
-  align.addEventListener('change', () => { plan.aligned = align.checked; notice = ''; syncPlan(); });
   clearance.addEventListener('input', () => {
     const value = clearance.valueAsNumber;
     if (value === Number(clearance.min)) plan.clearance = clearanceLimits.min;
@@ -424,7 +432,7 @@ export function setupWorkstation(machine, close, releaseInputs) {
     const results = run ? inspectionResults(run) : [];
     query('#inspection-result-table').innerHTML = results.length ? `<table><thead><tr><th scope="col">Characteristic</th><th scope="col">Actual (in)</th><th scope="col">Limit (in)</th><th scope="col">Result</th></tr></thead>
       <tbody>${results.map(item => `<tr><th scope="row">${item.name}</th><td>${formatInches(item.value)}</td><td>${item.limit}</td><td class="${item.pass ? 'result-pass' : 'result-fail'}">${item.pass ? 'Pass' : 'Fail'}</td></tr>`).join('')}</tbody></table>` : '';
-    query('#inspection-samples').innerHTML = run?.samples.length ? `<table><caption>Fixture coordinates (in)</caption><thead><tr><th scope="col">Sample</th><th scope="col">X</th><th scope="col">Y</th><th scope="col">Z</th></tr></thead>
+    query('#inspection-samples').innerHTML = run?.samples.length ? `<table><caption>Aligned coordinates (in)</caption><thead><tr><th scope="col">Sample</th><th scope="col">X</th><th scope="col">Y</th><th scope="col">Z</th></tr></thead>
       <tbody>${run.samples.map(sample => `<tr><th scope="row">${sample.feature}</th>${axes.map(a => `<td>${formatInches(sample[a])}</td>`).join('')}</tr>`).join('')}</tbody></table>` : '';
     if (run?.state === 'complete' || run?.state === 'stopped') showResults(true);
   }
@@ -474,7 +482,7 @@ export function setupWorkstation(machine, close, releaseInputs) {
       runButton.disabled = Boolean(blocker);
       runButton.hidden = running;
       stop.hidden = !running;
-      planInput.disabled = align.disabled = clearance.disabled = running;
+      planInput.disabled = nodes.alignment.disabled = clearance.disabled = running;
       for (const btn of editButtons) {
         const action = btn.dataset.inspectionAction;
         btn.disabled = running || (action === 'open' && !saved) ||

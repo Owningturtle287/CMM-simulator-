@@ -1,16 +1,17 @@
 import { probingRate, workpiece } from './machine.js';
 import { formatInches } from './calibration.js';
+import { alignedPoint, alignmentFrame, defaultAlignment, savedAlignment } from './alignment.js';
 
 export const clearanceLimits = { min: 10, max: 150 };
 export const heightTolerance = .05;
 
 export const defaultPlan = () => ({
-  name: 'Untitled measurement plan', aligned: false, clearance: 30,
+  name: 'Untitled measurement plan', alignment: defaultAlignment(), clearance: 30,
   features: { point: false, plane: false }, checks: { height: false, variation: false },
 });
 
 export const practicePlan = () => ({
-  name: 'Reference block inspection', aligned: true, clearance: 30,
+  name: 'Reference block inspection', alignment: { ...defaultAlignment(), preset: true }, clearance: 30,
   features: { point: true, plane: true }, checks: { height: true, variation: true },
 });
 
@@ -18,7 +19,7 @@ export function savedPlan(data) {
   if (!data || typeof data.name !== 'string' || !data.name.trim()) return null;
   const plan = defaultPlan();
   plan.name = data.name.trim().slice(0, 64);
-  plan.aligned = data.aligned === true;
+  plan.alignment = savedAlignment(data.alignment ?? { preset: data.aligned === true });
   if (Number.isFinite(data.clearance) && data.clearance >= clearanceLimits.min && data.clearance <= clearanceLimits.max) plan.clearance = data.clearance;
   for (const feature of Object.keys(plan.features)) plan.features[feature] = data.features?.[feature] === true;
   plan.checks.height = (plan.features.point || plan.features.plane) && data.checks?.height === true;
@@ -28,7 +29,7 @@ export function savedPlan(data) {
 
 export function inspectionBlocker(machine, plan) {
   if (!plan.name.trim()) return 'Enter a measurement plan name.';
-  if (!plan.aligned) return 'Set the fixture base alignment first.';
+  if (!alignmentFrame(plan.alignment, plan.features)) return 'Set the fixture base alignment first.';
   if (!(plan.clearance >= clearanceLimits.min && plan.clearance <= clearanceLimits.max)) {
     return `Set clearance between ${formatInches(clearanceLimits.min)} and ${formatInches(clearanceLimits.max)} in.`;
   }
@@ -64,7 +65,10 @@ export function runInspection(machine, plan) {
   }
   const { x, y, top } = workpiece;
   const targets = inspectionTargets(plan.features).map(point => ({ ...point, x: x + point.x, y: y + point.y }));
-  const run = { state: 'running', name: plan.name, count: targets.length, samples: [], checks: { ...plan.checks } };
+  const frame = alignmentFrame(plan.alignment, plan.features);
+  const zero = plan.alignment.zero;
+  const nominalHeight = alignedPoint({ x, y, z: top }, frame, zero).z;
+  const run = { state: 'running', name: plan.name, count: targets.length, samples: [], targets, nominalHeight, checks: { ...plan.checks } };
   const clearance = top + plan.clearance - machine.tipOffset;
   const contact = top - machine.tipOffset;
   const steps = machine.clearanceSteps();
@@ -80,7 +84,7 @@ export function runInspection(machine, plan) {
       { goal: { z: contact }, label: `Probing sample ${index + 1}`, rate: probingRate, contact: true, dwell: .2,
         action: () => {
           const point = machine.tipPosition;
-          run.samples.push({ x: point.x - x, y: point.y - y, z: point.z, feature });
+          run.samples.push({ ...alignedPoint(point, frame, zero), feature });
           machine.points.unshift({ ...point, kind: 'Inspection', tool: machine.loaded });
         } },
       { goal: { z: clearance }, label: 'Retracting to clearance' },
@@ -98,7 +102,7 @@ export function inspectionResults(run) {
   const point = run.samples.find(sample => sample.feature === 'Point');
   const height = point ? point.z : planes.reduce((sum, z) => sum + z, 0) / planes.length;
   const results = [];
-  if (run.checks.height) results.push({ name: 'Top height', value: height, limit: `${formatInches(workpiece.top)} ± ${formatInches(heightTolerance)}`, pass: Math.abs(height - workpiece.top) <= heightTolerance });
+  if (run.checks.height) results.push({ name: 'Top height', value: height, limit: `${formatInches(run.nominalHeight)} ± ${formatInches(heightTolerance)}`, pass: Math.abs(height - run.nominalHeight) <= heightTolerance });
   if (run.checks.variation) {
     const value = Math.max(...planes) - Math.min(...planes);
     results.push({ name: 'Sample Z range', value, limit: `≤ ${formatInches(heightTolerance)}`, pass: value <= heightTolerance });

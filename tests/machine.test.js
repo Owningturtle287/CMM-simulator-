@@ -59,11 +59,13 @@ test('tool change stores the first tool and docks the requested tool before retr
   const m = new Machine();
   m.speed = 100;
   assert.ok(m.startChange(6));
-  run(m, () => m.message === 'Sliding into holder 1' && m.position.y > rack.approach + 40);
+  run(m, () => m.message === 'Sliding into holder 1' && m.velocity.y > 0);
   assert.equal(m.position.z, rackSlide);
   assert.equal(m.loaded, 1);
-  run(m, () => m.message === 'Sliding into holder 1' && m.position.y > rack.approach + 50);
+  assert.equal(m.rackSlideSpeed, 0);
+  run(m, () => m.position.y > rack.approach + 50);
   assert.ok(m.rackSlideSpeed > 0);
+  assert.equal(m.velocity.z, 0);
   assert.equal(m.rackLatch, null);
   run(m, () => m.message === 'Releasing adapter at holder 1');
   assert.equal(m.rackSlideSpeed, 0);

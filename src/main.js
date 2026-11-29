@@ -1,6 +1,7 @@
 import './style.css';
 import './mobile-mode.css';
 import './workstation.css';
+import './base-alignment.css';
 import './qualification.css';
 import { Machine, axes, masterStylus, ports, stylusLabel, travel } from './machine.js';
 import { createScene } from './scene.js';

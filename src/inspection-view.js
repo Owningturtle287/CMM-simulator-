@@ -126,8 +126,8 @@ export function createInspectionView(container, selectFeature) {
     clearance.position.y = h + plan.clearance / 1000;
     block.material.color.set(selected === 'plane' ? 0x70adbd : 0x8098b3);
     for (const { marker, feature, x, y } of targets) {
-      const measured = run?.samples.some(sample => sample.feature.toLowerCase() === feature &&
-        Math.abs(sample.x - x) < .001 && Math.abs(sample.y - y) < .001);
+      const measured = run?.targets.slice(0, run.samples.length).some(target => target.feature.toLowerCase() === feature &&
+        Math.abs(target.x - workpiece.x - x) < .001 && Math.abs(target.y - workpiece.y - y) < .001);
       marker.visible = plan.features[feature];
       marker.material.color.set(measured ? 0x227548 : feature === 'point' ? 0x7951bf : 0x007d8a);
       marker.scale.setScalar(selected === feature ? 1.45 : 1);

@@ -60,7 +60,7 @@ export function createMachineAudio(context) {
   const x = motor(76);
   const y = motor(54);
   const air = noiseLoop(1130, 1.15, 0, { low: 760, high: 1800 });
-  const slide = noiseLoop(660, 0.95, 1.4);
+  const slide = noiseLoop(430, 1.45, 1.4, { low: 240, high: 780 });
   const targets = new Map();
 
   function ease(param, value, response = 0.035) {
@@ -81,8 +81,8 @@ export function createMachineAudio(context) {
       ease(y.level, 0.075 * Math.sqrt(ySpeed) * (1 - 0.54 * slideSpeed));
       if (airSpeed) ease(air.frequency, (velocity.z < 0 ? 1050 : 1200) + airSpeed * 110, 0.05);
       ease(air.level, 0.07 * airSpeed ** 0.72, airSpeed ? 0.07 : 0.006);
-      ease(slide.frequency, 535 + slideSpeed * 455, 0.02);
-      ease(slide.level, 0.30 * Math.sqrt(slideSpeed), 0.02);
+      if (slideSpeed) ease(slide.frequency, 395 + slideSpeed * 165, 0.022);
+      ease(slide.level, 0.063 * slideSpeed ** 0.65, slideSpeed ? 0.026 : 0.009);
     },
     latch(releasing) {
       if (context.state !== 'running') return;
@@ -92,12 +92,12 @@ export function createMachineAudio(context) {
       const snap = context.createBufferSource();
       snap.buffer = noise;
       snap.connect(filter);
-      for (const [delay, level] of [[0, releasing ? 0.68 : 0.78], [0.019, releasing ? 0.32 : 0.22]]) {
+      for (const [delay, level] of [[0, releasing ? 0.40 : 0.49], [0.012, releasing ? 0.20 : 0.14]]) {
         shell.gain.setValueAtTime(0.001, at + delay);
-        shell.gain.linearRampToValueAtTime(level, at + delay + 0.0015);
-        shell.gain.exponentialRampToValueAtTime(0.001, at + delay + 0.017);
+        shell.gain.linearRampToValueAtTime(level, at + delay + 0.001);
+        shell.gain.exponentialRampToValueAtTime(0.001, at + delay + 0.009);
       }
-      snap.start(at, releasing ? 2.13 : 0.6, 0.052);
+      snap.start(at, releasing ? 2.13 : 0.6, 0.028);
       const body = gain(0.001);
       const thunk = context.createOscillator();
       thunk.type = 'triangle';
