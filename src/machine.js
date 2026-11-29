@@ -1,4 +1,4 @@
-import { demonstrationScans, fitSphere, qualificationModes, qualificationSteps, sphereOrientations, systemStyli, tensorScans } from './calibration.js';
+import { fitSphere, pressureLimits, qualificationDirections, qualificationModes, qualificationSteps, sampledContact, sphereOrientations, systemStyli, tensorScans } from './calibration.js';
 
 export const axes = ['x', 'y', 'z'];
 export const travel = { x: 900, y: 1200, z: 800 };
@@ -80,6 +80,8 @@ export class Machine {
   sphereRecords = {};
   stylusQualifications = {};
   qualification = null;
+  qualificationSequence = 0;
+  stylusPressureLimits = {};
   qualificationLimits = { sigma: .005, radiusError: .05 };
 
   get referenceSphere() {
@@ -153,7 +155,6 @@ export class Machine {
 
   abort() {
     if (!this.plan && this.qualification?.state !== 'manual') return false;
-    if (this.plan?.calibrating) this.calibration.state = 'cancelled';
     if (['running', 'manual'].includes(this.qualification?.state)) this.qualification.state = 'cancelled';
     this.plan = null;
     this.touching = false;
@@ -186,27 +187,6 @@ export class Machine {
     return this.startPlan(steps, 'Stylus change complete.');
   }
 
-  startMasterCalibration() {
-    if (!this.canSelectStylus(masterStylus.id)) return false;
-    const contacts = [];
-    const calibration = { state: 'running', contacts: 0, scans: 0, sphere: null };
-    const sphere = this.referenceSphere;
-    const tipOffset = stylusLength - masterStylus.length;
-    const steps = this.changeSteps(ports[masterStylus.id - 1]);
-    steps.push(...this.sphereApproach(sphere, tipOffset));
-    steps.push(...qualificationSteps(sphere, masterStylus, tipOffset, { locate: true, scans: demonstrationScans }, () => {
-      contacts.push({ ...this.position });
-      calibration.contacts = contacts.length;
-      if (contacts.length === 5) calibration.sphere = this.locatedSphere(sphere, contacts);
-    }, () => { calibration.scans++; }));
-    steps.at(-1).action = () => {
-      this.sphereRecords[sphere.number] = calibration.sphere;
-      this.storeStylusQualification({ sphere, mode: 'dynamic', tip: 1, system: masterStylus.id, samples: contacts });
-    };
-    this.calibration = calibration;
-    return this.startPlan(steps, 'Master probe calibration complete.', true);
-  }
-
   setSphereOrientation(number) {
     if (!sphereOrientations[number - 1]) return this.report('Select one of the four reference sphere positions.');
     if (number === this.sphereNumber) return true;
@@ -233,19 +213,18 @@ export class Machine {
     return true;
   }
 
-  qualificationBlocker(mode, tip, locate = false) {
+  qualificationBlocker(mode, tip, master = false) {
     if (!this.drives || this.stopped) return 'Enable the drives before qualifying.';
     if (this.mode !== 'AUTO') return 'Set the controller to AUTO to start qualification.';
     if (this.plan) return 'Wait for the current automatic travel to finish.';
     if (this.fault) return 'Clear the machine obstruction first.';
     if (this.qualification?.state === 'manual') return 'Finish or cancel the manual qualification first.';
-    if (!this.loaded) return 'Mount a stylus system first.';
     if (this.speed === 0) return 'Increase the speed override above 0%.';
-    if (locate) return this.loaded === masterStylus.id ? '' : 'Mount the MasterProbe to locate the reference sphere.';
+    if (master) return this.manualTool === masterStylus.id ? 'Remount the hand-held MasterProbe first.' : '';
+    if (!this.loaded) return 'Mount a stylus system first.';
+    if (this.loaded === masterStylus.id) return 'Use Ref. sphere position to calibrate the MasterProbe.';
     if (tip !== this.mountedStylus) return 'Activate the selected stylus first.';
-    if (this.loaded === masterStylus.id && !this.sphereRecords[this.sphereNumber]) {
-      return 'Set and locate this reference sphere position before qualifying the MasterProbe.';
-    }
+    if (!this.sphereRecords[this.sphereNumber]) return 'Set and measure the reference sphere with the MasterProbe first.';
     if (qualificationModes[mode]?.repeat && !this.stylusQualification(tip)?.passed) return 'First complete an initial qualification for this stylus.';
     if (mode === 'dynamic-repeat' && !this.stylusQualification(tip)?.dynamic) return 'First complete a dynamic qualification for this stylus.';
     return '';
@@ -258,60 +237,83 @@ export class Machine {
     ];
   }
 
-  locatedSphere(sphere, samples) {
-    const fit = fitSphere(samples);
-    if (!fit) return null;
+  locatedSphere(sphere, fit, coverage) {
     return { x: fit.x, y: fit.y, z: fit.z + stylusLength - masterStylus.length + masterStylus.diameter / 2,
-      diameter: sphere.diameter, sigma: fit.sigma, at: Date.now() };
+      diameter: sphere.diameter, sigma: fit.sigma, coverage, at: Date.now() };
   }
 
-  startSphereLocation() {
-    const blocked = this.qualificationBlocker('tensor', 1, true);
+  pressureLimit(system, tip) {
+    return this.stylusPressureLimits[`${system}:${tip}`] ?? 200;
+  }
+
+  startMasterCalibration({ number, coverage, mode = 'tensor', pressure, dynamics = 100 } = {}) {
+    const blocked = this.qualificationBlocker(mode, 1, true);
     if (blocked) return this.report(blocked);
-    const sphere = this.referenceSphere;
-    const run = { kind: 'sphere', state: 'running', sphere, touches: 5, scans: 0, scanTotal: 0, samples: [] };
-    const steps = [...this.clearanceSteps(), ...this.sphereApproach(sphere),
-      ...qualificationSteps(sphere, masterStylus, this.tipOffset, { locate: true }, () => run.samples.push({ ...this.position }))];
-    steps.at(-1).action = () => {
-      const located = this.locatedSphere(sphere, run.samples);
-      if (!located) {
-        run.state = 'failed';
-        this.plan.finish = 'The reference sphere position could not be fit. Retry location.';
-        return;
-      }
-      this.sphereRecords[sphere.number] = located;
-      run.state = 'complete';
-    };
-    this.qualification = run;
-    return this.startPlan(steps, 'Reference sphere position located.');
+    if (!this.validQualificationSettings({ mode, coverage, pressure, dynamics }) || !['tensor', 'dynamic'].includes(mode)) {
+      return this.report('Enter valid MasterProbe calibration settings.');
+    }
+    if (!this.setSphereOrientation(number)) return false;
+    const steps = this.changeSteps(ports[masterStylus.id - 1]);
+    const run = this.makeQualification({ kind: 'master', mode, tip: 1, system: masterStylus.id, coverage, pressure, dynamics });
+    this.calibration = run;
+    return this.runQualification(steps, run, stylusLength - masterStylus.length);
   }
 
-  startStylusQualification({ mode, tip, coverage, dynamics, force }) {
+  startStylusQualification({ mode, tip, dynamics = 100, pressure }) {
     const blocked = this.qualificationBlocker(mode, tip);
     if (blocked) return this.report(blocked);
+    const { coverage } = this.sphereRecords[this.sphereNumber];
+    if (!this.validQualificationSettings({ mode, coverage, pressure, dynamics })) return this.report('Enter valid qualification settings.');
+    const run = this.makeQualification({ kind: 'stylus', mode, tip, system: this.loaded, coverage, pressure, dynamics });
+    return this.runQualification(this.clearanceSteps(), run, this.tipOffset);
+  }
+
+  validQualificationSettings({ mode, coverage, pressure, dynamics }) {
+    return Boolean(qualificationModes[mode]) && coverage >= 60 && coverage <= 180 &&
+      dynamics >= 10 && dynamics <= 100 && pressureLimits.includes(pressure);
+  }
+
+  makeQualification({ kind, mode, tip, system, coverage, pressure, dynamics }) {
     const type = qualificationModes[mode];
-    if (!type || !(coverage >= 60 && coverage <= 180) || !(dynamics >= 10 && dynamics <= 100) || !(force >= 50 && force <= 400)) {
-      return this.report('Enter valid qualification parameters.');
-    }
-    const sphere = this.referenceSphere;
-    const scans = type.dynamic ? tensorScans() : [];
-    const run = { kind: 'stylus', state: 'running', sphere, mode, tip, system: this.loaded, touches: type.touches ?? 5,
-      scans: 0, scanTotal: scans.length, samples: [], dynamics, force, coverage };
-    const steps = [...this.clearanceSteps(), ...this.sphereApproach(sphere)];
+    const directions = type.manual ? [] : qualificationDirections(coverage);
+    const scans = type.dynamic ? tensorScans : [];
+    this.stylusPressureLimits[`${system}:${tip}`] = pressure;
+    const run = { kind, state: 'running', sphere: this.referenceSphere, mode, tip, system, directions, coverage, dynamics, pressure,
+      touches: directions.length, scans: 0, scanTotal: scans.length, samples: [], fit: null, sequence: ++this.qualificationSequence };
     this.qualification = run;
-    if (type.manual) {
+    return run;
+  }
+
+  runQualification(steps, run, tipOffset) {
+    steps.push(...this.sphereApproach(run.sphere, tipOffset));
+    if (qualificationModes[run.mode].manual) {
       steps.at(-1).action = () => { run.state = 'manual'; };
       return this.startPlan(steps, 'Jog to the sphere and record touches with M-Point.');
     }
-    steps.push(...qualificationSteps(sphere, ports[this.loaded - 1], this.tipOffset, { touches: run.touches, coverage, dynamics, scans },
-      () => run.samples.push({ ...this.position }), () => { run.scans++; }));
+    const stylus = ports[run.system - 1];
+    const { directions, dynamics } = run;
+    const scans = qualificationModes[run.mode].dynamic ? tensorScans : [];
+    steps.push(...qualificationSteps(run.sphere, stylus, tipOffset, { directions, dynamics, scans },
+      () => this.captureQualificationContact(run), () => { run.scans++; }));
     steps.at(-1).action = () => {
+      if (run.kind === 'master' && run.fit) {
+        run.resultSphere = this.locatedSphere(run.sphere, run.fit, run.coverage);
+        this.sphereRecords[run.sphere.number] = run.resultSphere;
+      }
       if (!this.storeStylusQualification(run)) {
         run.state = 'failed';
-        this.plan.finish = 'The stylus ball could not be fit. Retry qualification.';
+        this.plan.finish = 'The qualification could not be fit. Retry the measurement.';
       }
     };
-    return this.startPlan(steps, 'Stylus qualification complete.');
+    const finish = run.kind === 'master' ? 'Master probe calibration complete.' : 'Stylus qualification complete.';
+    return this.startPlan(steps, finish);
+  }
+
+  captureQualificationContact(run) {
+    const ruby = ports[run.system - 1].diameter / 2;
+    const sample = sampledContact(this.position, run.sphere, ruby, this.tipOffset, run.samples.length, run.sequence);
+    run.samples.push(sample);
+    run.fit = fitSphere(run.samples);
   }
 
   finishManualQualification() {
@@ -325,7 +327,7 @@ export class Machine {
   }
 
   storeStylusQualification(run) {
-    const fitted = fitSphere(run.samples);
+    const fitted = run.fit;
     if (!fitted) return false;
     const sphere = this.sphereRecords[run.sphere.number] ?? run.sphere;
     const radius = fitted.radius - run.sphere.radius;
@@ -333,7 +335,7 @@ export class Machine {
     const masterCenterOffset = stylusLength - masterStylus.length + masterStylus.diameter / 2;
     const result = {
       radius, sigma: fitted.sigma, x: sphere.x - fitted.x, y: sphere.y - fitted.y, z: sphere.z - fitted.z - masterCenterOffset,
-      at: Date.now(), mode: run.mode, dynamic: Boolean(qualificationModes[run.mode]?.dynamic),
+      at: Date.now(), mode: run.mode, pressure: run.pressure, dynamic: Boolean(qualificationModes[run.mode]?.dynamic),
       passed: radius > 0 && fitted.sigma <= this.qualificationLimits.sigma + 1e-9 &&
         Math.abs(radius - nominal) <= this.qualificationLimits.radiusError + 1e-9,
     };
@@ -352,9 +354,9 @@ export class Machine {
     return steps;
   }
 
-  startPlan(steps, finish, calibrating = false) {
+  startPlan(steps, finish) {
     this.touching = false;
-    this.plan = { steps, index: 0, finish, calibrating };
+    this.plan = { steps, index: 0, finish };
     this.report(steps[0].label);
     return true;
   }
@@ -436,7 +438,7 @@ export class Machine {
       if (run.samples.some(sample => Math.hypot(sample.x - this.position.x, sample.y - this.position.y, sample.z - this.position.z) < .1)) {
         return this.report('Move to another spot on the sphere before recording.');
       }
-      run.samples.push({ ...this.position });
+      this.captureQualificationContact(run);
     }
     this.points.unshift({ ...this.tipPosition, kind, tool: this.loaded });
     this.report(`${kind} point recorded.`);
@@ -465,9 +467,9 @@ export class Machine {
     this.touching = false;
     if (step.circle) {
       const circle = step.circle;
-      const length = 2 * Math.PI * circle.radius;
+      const length = circle.angle * circle.radius;
       circle.distance = Math.min(length, circle.distance + rate * seconds);
-      const angle = circle.direction * circle.distance / circle.radius;
+      const angle = circle.distance / circle.radius;
       const a = circle.radius * Math.cos(angle), b = circle.radius * Math.sin(angle);
       this.position.x = circle.x + a * circle.u[0] + b * circle.v[0];
       this.position.y = circle.y + a * circle.u[1] + b * circle.v[1];
@@ -499,7 +501,6 @@ export class Machine {
     step.action?.();
     this.plan.index += 1;
     if (this.plan.index === steps.length) {
-      if (this.plan.calibrating) this.calibration.state = 'complete';
       this.touching = false;
       this.report(this.plan.finish);
       this.plan = null;

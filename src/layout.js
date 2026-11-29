@@ -3,6 +3,7 @@ import { mobileConsole } from './mobile-console.js';
 import { workstationLayout } from './workstation.js';
 import { qualificationLayout } from './qualification.js';
 import { ports, stylusLabel, travel } from './machine.js';
+import { formatInches } from './calibration.js';
 
 const logo = `${import.meta.env.BASE_URL}zeiss.svg`;
 export const axes = ['x', 'y', 'z'];
@@ -137,18 +138,18 @@ export function layout() {
             </div>
           </div>
         </div>
-        <div class="mobile-readout" role="group" aria-label="Machine coordinates in millimeters">
+        <div class="mobile-readout" role="group" aria-label="Machine coordinates in inches">
           ${axes.map(a => `<span class="${a}"><b>${a.toUpperCase()}</b> <code id="mobile-${a}"></code></span>`).join('')}
         </div>
         <div class="stage-status"><span class="status-diode" id="machine-diode"></span><span id="message" aria-live="polite"></span><span class="stage-frame">MACHINE FRAME</span></div>
       </section>
       <aside class="sidebar" aria-label="Machine information">
         <section class="card readout">
-          <div class="card-heading"><h2>Machine position</h2><span>mm</span></div>
+          <div class="card-heading"><h2>Machine position</h2><span>in</span></div>
           <div class="coordinates">
-            ${axes.map(a => `<div class="coordinate ${a}"><label>${a.toUpperCase()}</label><output id="coord-${a}" aria-label="${a.toUpperCase()} coordinate">0.000</output></div>`).join('')}
+            ${axes.map(a => `<div class="coordinate ${a}"><label>${a.toUpperCase()}</label><output id="coord-${a}" aria-label="${a.toUpperCase()} coordinate">0.000000</output></div>`).join('')}
           </div>
-          <div class="work-envelope"><span>Measuring range</span><b>${travel.x} × ${travel.y} × ${travel.z}</b></div>
+          <div class="work-envelope"><span>Measuring range</span><b>${axes.map(axis => formatInches(travel[axis])).join(' × ')} in</b></div>
         </section>
         <section class="card state">
           <div class="card-heading"><h2>Machine status</h2><span id="mode">AUTO</span></div>
@@ -212,9 +213,9 @@ export function layout() {
       <dt>Mobile Mode</dt><dd>Turn on Mobile Mode and rotate to landscape. Drag the left stick for Z or the right stick for X/Y. Use Functions and Keypad for the other console keys. Quick Actions, Mobile Mode and E-stop are on the controller.</dd>
       <dt>Inspect the machine</dt><dd>Scroll over a spot or pinch around it to zoom. Double-click or double-tap a part to center it. Drag to orbit, or drag with the right mouse button or two fingers to pan.</dd>
       <dt>Inspection workstation</dt><dd>Tap the monitor beside the machine or select PC in the 3D view. Load the practice plan to measure the reference block.</dd>
-      <dt>Machine coordinates</dt><dd>From the front, +X is right, +Y is away and +Z is up. Zero is at the front-left of the measuring area at granite height. The rear rack uses service travel beyond Y 1,200 mm.</dd>
+      <dt>Machine coordinates</dt><dd>From the front, +X is right, +Y is away and +Z is up. Zero is at the front-left of the measuring area at granite height. The rear rack uses service travel beyond Y ${formatInches(travel.y)} in.</dd>
       <dt>Change a stylus</dt><dd>With drives on and AUTO selected, open Quick Actions and choose Change stylus system. Each adapter slides into its socket from the front. The magnetic receiver releases the old plate and slides the selected plate out. Each system has a single downward tip.</dd>
-      <dt>Calibrate the master probe</dt><dd>Select Calibrate master probe in Quick Actions. The machine mounts the master, locates the ceramic sphere, then performs slow and fast Dynamic Tensor demonstration scans. Use the Probe view to follow the tip.</dd>
+      <dt>Calibrate the master probe</dt><dd>Select Calibrate master probe in Quick Actions. Set the sphere direction and pressure limit, then confirm to mount the MasterProbe and measure the sphere. Use the Probe view to follow the tip.</dd>
       <dt>Power and reference</dt><dd>Press the red mushroom to stop. Press it again to simulate twisting it loose, then press M to enable drives. For reference travel, press Shift, Return, then F12.</dd>
       <dt>Record a point</dt><dd>Press M-Point to record the current 3D point. Click the center of the right stick to record an intermediate travel point.</dd>
       <dt>Console functions</dt><dd>Menu opens the built-in settings. Shift, Return, then F5 or F6 switches AUTO or MAN. The physical keypad uses the same shortcuts. The optional rotary table, articulated probe, and host function keys require their corresponding hardware or software.</dd>

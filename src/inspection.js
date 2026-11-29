@@ -1,5 +1,8 @@
 import { probingRate, workpiece } from './machine.js';
-import { formatMeasurement } from './calibration.js';
+import { formatInches } from './calibration.js';
+
+export const clearanceLimits = { min: 10, max: 150 };
+export const heightTolerance = .05;
 
 export const defaultPlan = () => ({
   name: 'Untitled measurement plan', aligned: false, clearance: 30,
@@ -16,7 +19,7 @@ export function savedPlan(data) {
   const plan = defaultPlan();
   plan.name = data.name.trim().slice(0, 64);
   plan.aligned = data.aligned === true;
-  if (Number.isFinite(data.clearance) && data.clearance >= 10 && data.clearance <= 150) plan.clearance = data.clearance;
+  if (Number.isFinite(data.clearance) && data.clearance >= clearanceLimits.min && data.clearance <= clearanceLimits.max) plan.clearance = data.clearance;
   for (const feature of Object.keys(plan.features)) plan.features[feature] = data.features?.[feature] === true;
   plan.checks.height = (plan.features.point || plan.features.plane) && data.checks?.height === true;
   plan.checks.variation = plan.features.plane && data.checks?.variation === true;
@@ -26,7 +29,9 @@ export function savedPlan(data) {
 export function inspectionBlocker(machine, plan) {
   if (!plan.name.trim()) return 'Enter a measurement plan name.';
   if (!plan.aligned) return 'Set the fixture base alignment first.';
-  if (!(plan.clearance >= 10 && plan.clearance <= 150)) return 'Set clearance between 10 and 150 mm.';
+  if (!(plan.clearance >= clearanceLimits.min && plan.clearance <= clearanceLimits.max)) {
+    return `Set clearance between ${formatInches(clearanceLimits.min)} and ${formatInches(clearanceLimits.max)} in.`;
+  }
   if (!plan.features.point && !plan.features.plane) return 'Add a point or plane feature first.';
   if (!machine.artifact) return 'Place the reference block on the granite.';
   if (!machine.drives || machine.stopped) return 'Enable the drives to run the plan.';
@@ -93,10 +98,10 @@ export function inspectionResults(run) {
   const point = run.samples.find(sample => sample.feature === 'Point');
   const height = point ? point.z : planes.reduce((sum, z) => sum + z, 0) / planes.length;
   const results = [];
-  if (run.checks.height) results.push({ name: 'Top height', value: height, limit: `${formatMeasurement(workpiece.top)} ± 0.050000`, pass: Math.abs(height - workpiece.top) <= .05 });
+  if (run.checks.height) results.push({ name: 'Top height', value: height, limit: `${formatInches(workpiece.top)} ± ${formatInches(heightTolerance)}`, pass: Math.abs(height - workpiece.top) <= heightTolerance });
   if (run.checks.variation) {
     const value = Math.max(...planes) - Math.min(...planes);
-    results.push({ name: 'Sample Z range', value, limit: '≤ 0.050000', pass: value <= .05 });
+    results.push({ name: 'Sample Z range', value, limit: `≤ ${formatInches(heightTolerance)}`, pass: value <= heightTolerance });
   }
   return results;
 }

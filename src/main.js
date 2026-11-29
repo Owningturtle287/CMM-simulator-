@@ -9,7 +9,7 @@ import { layout } from './layout.js';
 import { setupMobileMode } from './mobile-mode.js';
 import { setupWorkstation } from './workstation.js';
 import { setupQualification } from './qualification.js';
-import { formatMeasurement } from './calibration.js';
+import { formatInches } from './calibration.js';
 
 document.querySelector('#app').innerHTML = layout();
 const $ = selector => document.querySelector(selector);
@@ -94,19 +94,21 @@ const specials = {
 };
 let audio;
 
-function tone(frequency = 860) {
-  if (!controller.beep) return;
-  const AudioEngine = window.AudioContext || window.webkitAudioContext;
-  if (!AudioEngine) return;
-  if (!audio || audio.state !== 'running') return;
+function tone(frequency, contact = false) {
+  if (!controller.beep || audio?.state !== 'running') return;
   const oscillator = audio.createOscillator();
   const gain = audio.createGain();
+  const at = audio.currentTime;
+  const duration = contact ? 0.092 : 0.12;
+  oscillator.type = contact ? 'triangle' : 'sine';
   oscillator.frequency.value = frequency;
-  gain.gain.setValueAtTime(0.065, audio.currentTime);
-  gain.gain.exponentialRampToValueAtTime(0.001, audio.currentTime + 0.12);
+  gain.gain.setValueAtTime(0.001, at);
+  gain.gain.exponentialRampToValueAtTime(contact ? 0.22 : 0.065, at + 0.003);
+  gain.gain.setValueAtTime(contact ? 0.22 : 0.065, at + duration - 0.018);
+  gain.gain.exponentialRampToValueAtTime(0.001, at + duration);
   oscillator.connect(gain).connect(audio.destination);
-  oscillator.start();
-  oscillator.stop(audio.currentTime + 0.13);
+  oscillator.start(at);
+  oscillator.stop(at + duration);
 }
 
 function enableAudio() {
@@ -119,13 +121,13 @@ function enableAudio() {
     // Motion and indicators remain available if audio is blocked.
   }
 }
-document.addEventListener('pointerdown', enableAudio, { once: true });
-document.addEventListener('keydown', enableAudio, { once: true });
+document.addEventListener('pointerup', enableAudio, { passive: true });
+document.addEventListener('keydown', enableAudio);
 
 function command(key) {
   if (['estop', 'drives', 'side', 'esc', 'lock-toggle'].includes(key)) releaseInputs();
   const result = controller.press(key);
-  if (result && (key === 'point' || key === 'intermediate')) tone(710);
+  if (result && ((key === 'point' && !machine.touching) || key === 'intermediate')) tone(710);
   updateUI();
 }
 const unlockers = new Set();
@@ -170,8 +172,7 @@ quickActions.addEventListener('change', () => {
   if (action === 'stylus') {
     openStylusPicker();
   } else if (action === 'calibrate') {
-    releaseInputs();
-    machine.startMasterCalibration();
+    qualification.openMaster();
   } else if (action === 'cancel') {
     command('esc');
   }
@@ -384,7 +385,7 @@ function updateUI() {
   const coordinates = {};
   const tip = m.tipPosition;
   for (const axis of axes) {
-    const value = formatMeasurement(tip[axis]);
+    const value = formatInches(tip[axis]);
     setText(elements.coordinates[axis], value);
     setText(elements.mobile[axis], value);
     coordinates[axis] = value;
@@ -411,7 +412,7 @@ function updateUI() {
     elements.dial.style.setProperty('--angle', `${-135 + 2.7 * m.speed}deg`);
     const available = m.drives && !m.stopped && !m.plan && !m.fault && !manualQualification && m.mode === 'AUTO';
     select.disabled = quickActions.options[1].disabled = !available;
-    quickActions.options[2].disabled = !available || m.manualTool === masterStylus.id;
+    quickActions.options[2].disabled = !available || m.speed === 0 || m.manualTool === masterStylus.id;
     quickActions.options[3].disabled = quickActions.options[3].hidden = !m.plan && !manualQualification;
     for (const option of portOptions) {
       const id = Number(option.value);
@@ -434,26 +435,24 @@ function updateUI() {
   }
   updateConsoleDisplay(m, coordinates);
   if (m.calibration) {
-    const { state, contacts, scans, sphere } = m.calibration;
+    const { state, samples, touches, scans, scanTotal, resultSphere: sphere } = m.calibration;
     elements.calibration.hidden = false;
-    const counts = `${contacts}/5 contacts · ${scans}/2 scans`;
+    const counts = `${samples.length}/${touches} contacts${scanTotal ? ` · ${scans}/${scanTotal} scans` : ''}`;
     setText(elements.calibrationProgress, state === 'cancelled' ? `Cancelled · ${counts}` : counts);
     elements.calibrationCenter.hidden = !sphere;
     if (sphere) {
-      setText(elements.calibrationCenter, `Ø${formatMeasurement(sphere.diameter)} mm · X ${formatMeasurement(sphere.x)} · Y ${formatMeasurement(sphere.y)} · Z ${formatMeasurement(sphere.z)}`);
+      setText(elements.calibrationCenter, `Ø${formatInches(sphere.diameter)} in · X ${formatInches(sphere.x)} · Y ${formatInches(sphere.y)} · Z ${formatInches(sphere.z)}`);
     }
   }
   if (m.points.length !== previousPoints) {
     elements.clear.hidden = m.points.length === 0;
     elements.points.innerHTML = m.points.length ? `<ol>${m.points.map((point, index) => `<li>
       <b>${m.points.length - index} · ${point.kind}${point.tool ? ` · P${point.tool}` : ''}</b>
-      <code>${axes.map(a => `${a.toUpperCase()} ${formatMeasurement(point[a])}`).join('  ')}</code></li>`).join('')}</ol>` :
+      <code>${axes.map(a => `${a.toUpperCase()} ${formatInches(point[a])}`).join('  ')}</code></li>`).join('')}</ol>` :
       '<p>Captured measurements and intermediate positions appear here.</p>';
     previousPoints = m.points.length;
   }
-  if (m.touching && !previousTouch) tone();
   if ((m.fault && m.fault !== previousFault) || (m.locked && !previousLock)) tone(385);
-  previousTouch = m.touching;
   previousFault = m.fault;
   previousLock = m.locked;
 }
@@ -466,7 +465,11 @@ function frame(now) {
   lastFrame = now;
   const steps = Math.max(1, Math.ceil(seconds / 0.05));
   const input = readInput();
-  for (let step = 0; step < steps; step++) machine.update(seconds / steps, input);
+  for (let step = 0; step < steps; step++) {
+    machine.update(seconds / steps, input);
+    if (machine.touching && !previousTouch) tone(2700, true);
+    previousTouch = machine.touching;
+  }
   scene?.render(machine, now);
   if (now - lastUI > 45) { updateUI(); lastUI = now; }
   window.requestAnimationFrame(frame);

@@ -1,9 +1,8 @@
 import { icon } from './icons.js';
 import { masterStylus, ports, stylusLabel } from './machine.js';
-import { formatMeasurement, millimetersPerInch, qualificationModes, sphereOrientations, systemStyli } from './calibration.js';
+import { formatInches, formatMeasurement, millimetersPerInch, pressureLimits, qualificationModes, sphereOrientations, systemStyli } from './calibration.js';
 
 const modes = Object.entries(qualificationModes);
-const fixed = (value, divisor = 1) => formatMeasurement(value / divisor);
 const date = value => value ? new Date(value).toLocaleDateString() : '—';
 
 function readout(group, rows) {
@@ -35,14 +34,12 @@ export function qualificationLayout() {
         <label>Mode <select id="qual-mode">${modes.map(([id, spec]) => `<option value="${id}">${spec.label}</option>`).join('')}</select></label>
         <label>Parameter <select id="qual-parameter"><option value="standard">Standard</option><option value="custom">Custom</option></select></label>
         <label>Stylus name / no. <span class="qualification-tip"><select id="qual-tip" aria-label="Stylus name / no."></select><output id="qual-tip-no" for="qual-tip">—</output></span></label>
-        <label>Sphere No. / orientation
-          <select id="qual-orientation">${sphereOrientations.map(pose =>
-            `<option value="${pose.number}">Position ${pose.number} · ${pose.rotate}°</option>`).join('')}</select>
-        </label>
-        <label>Sphere coverage (°) <input type="number" id="qual-coverage" min="60" max="180" step="any" value="180.000000"></label>
+        <div><span class="qualification-label">Sphere No. / orientation</span>
+          <output class="qualification-mounted" id="qual-orientation"></output>
+        </div>
+        <div><span class="qualification-label">Sphere coverage (°)</span><output class="qualification-mounted" id="qual-coverage"></output></div>
       </div>
       <div class="qualification-parameters" id="qual-custom" hidden>
-        <label>Probing force (mN) <input type="number" id="qual-force" min="50" max="400" step="any" value="200.000000"></label>
         <label>Probing dynamics (%) <input type="number" id="qual-dynamics" min="10" max="100" step="any" value="100.000000"></label>
       </div>
       <div class="qualification-commands">
@@ -62,7 +59,7 @@ export function qualificationLayout() {
           <h3 id="qual-stylus-heading">Stylus <small>Lengths in inches</small></h3>
           <p id="qual-result-state">Not qualified</p>
           ${readout('result', [
-            ['name', 'Name'], ['date', 'Date'],
+            ['name', 'Name'], ['date', 'Date'], ['pressure', 'Pressure limit (mN)'],
             ['dynamic', 'Dynamic qualification', 'Whether a dynamic scan was completed during qualification'],
             ['r', 'R · Ball radius', 'Fitted stylus ball radius'],
             ['s', 'S · Sigma', 'Standard deviation of the sphere-fit residuals'],
@@ -87,6 +84,34 @@ export function qualificationLayout() {
       <div id="qual-message" role="status"></div>
       <button type="button" id="qual-done">OK</button>
     </footer>
+  </dialog>
+  <dialog id="qualification-steps" aria-labelledby="qual-step-title">
+    <form id="qual-step-form" novalidate>
+      <header class="qualification-head"><h2 id="qual-step-title"></h2></header>
+      <div class="qualification-body">
+        <p id="qual-step-target"></p>
+        <div class="qualification-step-fields" data-qual-step="direction" hidden>
+          <label>Sphere direction
+            <select id="qual-step-orientation">${sphereOrientations.map(pose => `<option value="${pose.number}">Position ${pose.number} · ${pose.rotate}° rotation</option>`).join('')}</select>
+          </label>
+          <label>Sphere coverage (°)
+            <input type="number" id="qual-step-coverage" min="60" max="180" step="any" inputmode="decimal">
+          </label>
+        </div>
+        <div class="qualification-step-fields" data-qual-step="pressure" hidden>
+          <label>Pressure limit (mN)
+            <select id="qual-step-pressure">${pressureLimits.map(pressure => `<option value="${pressure}">${pressure} mN</option>`).join('')}</select>
+          </label>
+        </div>
+        <p data-qual-step="confirm" hidden>Hit ok to execute measurement</p>
+        <p id="qual-step-message" role="status"></p>
+      </div>
+      <footer class="qualification-footer">
+        <button type="button" id="qual-step-cancel">Cancel</button>
+        <button type="button" id="qual-step-back">Back</button>
+        <button type="submit" id="qual-step-next">Continue</button>
+      </footer>
+    </form>
   </dialog>`;
 }
 
@@ -94,14 +119,14 @@ export function setupQualification(machine, changeSystem, leaveWorkstation, rele
   const dialog = document.querySelector('#qualification-dialog');
   const find = id => dialog.querySelector('#qual-' + id);
   const elements = Object.fromEntries([
-    'system', 'mode', 'parameter', 'tip', 'tip-no', 'coverage', 'custom', 'force', 'dynamics', 'run', 'activate',
+    'system', 'mode', 'parameter', 'tip', 'tip-no', 'coverage', 'custom', 'dynamics', 'run', 'activate',
     'locate', 'orientation', 'limit-sigma', 'limit-radius', 'limit-toggle', 'change-system', 'cnc', 'watch', 'cancel',
     'message', 'result-state', 'sphere-state',
   ].map(id => [id, find(id)]));
   const modeOptions = [...elements.mode.options];
   const limits = dialog.querySelector('#qualification-limits');
   const drawers = {
-    result: ['name', 'date', 'dynamic', 'r', 's', 'x', 'y', 'z', 'type'],
+    result: ['name', 'date', 'pressure', 'dynamic', 'r', 's', 'x', 'y', 'z', 'type'],
     sphere: ['temperature', 'serial', 'date', 'r', 's', 'x', 'y', 'z', 'tilt', 'rotate'],
   };
   const fields = Object.fromEntries(Object.entries(drawers).map(([group, keys]) =>
@@ -126,17 +151,80 @@ export function setupQualification(machine, changeSystem, leaveWorkstation, rele
     leaveWorkstation();
   }
 
-  function start(mode = elements.mode.value) {
-    releaseInputs();
-    feedback = '';
-    const type = qualificationModes[mode];
-    const custom = elements.parameter.value === 'custom';
-    if (machine.startStylusQualification({ mode, tip: Number(elements.tip.value), coverage: elements.coverage.valueAsNumber,
-      force: custom ? elements.force.valueAsNumber : 200, dynamics: custom ? elements.dynamics.valueAsNumber : 100 })) {
-      if (type.manual) watch();
-    } else feedback = machine.message;
-    update();
+  const wizard = document.querySelector('#qualification-steps');
+  const step = id => wizard.querySelector('#qual-step-' + id);
+  const stepFields = [...wizard.querySelectorAll('[data-qual-step]')];
+  const phases = { direction: 'Set reference sphere direction', pressure: 'Set pressure limit', confirm: 'Execute measurement' };
+  let draft;
+  let phase;
+
+  function showStep(next) {
+    phase = next;
+    write(step('title'), phases[next]);
+    write(step('target'), next === 'confirm'
+      ? `${draft.label} · Position ${draft.number} · ${draft.pressure} mN`
+      : draft.label);
+    write(step('message'), '');
+    for (const field of stepFields) field.hidden = field.dataset.qualStep !== next;
+    step('back').hidden = next === (draft.master ? 'direction' : 'pressure');
+    write(step('next'), next === 'confirm' ? 'OK' : 'Continue');
+    (next === 'direction' ? step('orientation') : next === 'pressure' ? step('pressure') : step('next')).focus();
   }
+
+  function begin(master = false, mode = elements.mode.value) {
+    releaseInputs();
+    const tip = master ? 1 : Number(elements.tip.value);
+    const system = master ? masterStylus.id : machine.loaded;
+    const blocked = machine.qualificationBlocker(mode, tip, master);
+    const coverage = machine.sphereRecords[machine.sphereNumber]?.coverage ?? machine.calibration?.coverage ?? 180;
+    const dynamics = dialog.open && elements.parameter.value === 'custom' ? elements.dynamics.valueAsNumber : 100;
+    if (blocked || !(dynamics >= 10 && dynamics <= 100)) {
+      feedback = blocked || 'Enter probing dynamics from 10% to 100%.';
+      machine.report(feedback);
+      update();
+      return;
+    }
+    const tipLabel = master ? '' : ` · ${elements.tip.selectedOptions[0].textContent}`;
+    draft = { master, mode, tip, system, label: `${stylusLabel(ports[system - 1])}${tipLabel}`,
+      number: machine.sphereNumber, coverage, dynamics, pressure: machine.pressureLimit(system, tip) };
+    step('orientation').value = String(draft.number);
+    step('coverage').value = formatMeasurement(coverage);
+    step('pressure').value = String(draft.pressure);
+    wizard.showModal();
+    showStep(master ? 'direction' : 'pressure');
+  }
+
+  step('cancel').addEventListener('click', () => wizard.close());
+  step('back').addEventListener('click', () => showStep(phase === 'confirm' ? 'pressure' : 'direction'));
+  step('form').addEventListener('submit', event => {
+    event.preventDefault();
+    if (phase === 'direction') {
+      if (!step('coverage').checkValidity() || !Number.isFinite(step('coverage').valueAsNumber)) {
+        write(step('message'), 'Enter sphere coverage from 60° to 180°.');
+        return;
+      }
+      draft.number = Number(step('orientation').value);
+      draft.coverage = step('coverage').valueAsNumber;
+      showStep('pressure');
+    } else if (phase === 'pressure') {
+      draft.pressure = Number(step('pressure').value);
+      showStep('confirm');
+    } else {
+      if (!draft.master && (machine.loaded !== draft.system || machine.sphereNumber !== draft.number)) {
+        write(step('message'), 'The mounted stylus or reference sphere changed. Reopen the setup.');
+        return;
+      }
+      const started = draft.master ? machine.startMasterCalibration(draft) : machine.startStylusQualification(draft);
+      if (!started) {
+        write(step('message'), machine.message);
+        return;
+      }
+      wizard.close();
+      feedback = '';
+      if (qualificationModes[draft.mode].manual) watch();
+      update();
+    }
+  });
 
   elements['change-system'].addEventListener('click', changeSystem);
   elements.watch.addEventListener('click', watch);
@@ -144,49 +232,39 @@ export function setupQualification(machine, changeSystem, leaveWorkstation, rele
     const previous = machine.stylusQualification(Number(elements.tip.value));
     const method = previous?.dynamic ? 'dynamic-repeat' : previous?.mode === 'tensor' || previous?.mode === 'tensor-repeat' ? 'tensor-repeat' : 'geometry-repeat';
     elements.mode.value = method;
-    start(method);
+    begin(false, method);
   });
   elements.run.addEventListener('click', () => {
     if (machine.qualification?.state === 'manual') {
       if (!machine.finishManualQualification()) feedback = machine.message;
       update();
-    } else start();
+    } else begin();
   });
   elements.activate.addEventListener('click', () => {
     if (machine.selectStylusTip(Number(elements.tip.value))) feedback = machine.message;
     update();
   });
   elements.locate.addEventListener('click', () => {
-    releaseInputs();
-    feedback = machine.startSphereLocation() ? '' : machine.message;
-    update();
+    begin(true, qualificationModes[elements.mode.value]?.dynamic ? 'dynamic' : 'tensor');
   });
   elements.cancel.addEventListener('click', () => {
     if (['manual', 'running'].includes(machine.qualification?.state)) machine.abort();
     feedback = '';
     update();
   });
-  elements.orientation.addEventListener('change', () => {
-    machine.setSphereOrientation(Number(elements.orientation.value));
-    feedback = machine.message;
-    if (elements.orientation.value !== String(machine.sphereNumber)) elements.orientation.value = String(machine.sphereNumber);
-    update();
-  });
   elements.parameter.addEventListener('change', () => { feedback = ''; update(); });
   elements.mode.addEventListener('change', () => { feedback = ''; update(); });
   elements.tip.addEventListener('change', () => { feedback = ''; update(); });
-  for (const input of [elements.coverage, elements.force, elements.dynamics]) {
-    input.addEventListener('change', () => {
-      if (Number.isFinite(input.valueAsNumber)) input.value = formatMeasurement(input.valueAsNumber);
-      feedback = '';
-      update();
-    });
-  }
+  elements.dynamics.addEventListener('change', () => {
+    if (Number.isFinite(elements.dynamics.valueAsNumber)) elements.dynamics.value = formatMeasurement(elements.dynamics.valueAsNumber);
+    feedback = '';
+    update();
+  });
   elements['limit-toggle'].addEventListener('click', () => {
     limits.hidden = !limits.hidden;
     if (!limits.hidden) {
-      elements['limit-sigma'].value = fixed(machine.qualificationLimits.sigma, millimetersPerInch);
-      elements['limit-radius'].value = fixed(machine.qualificationLimits.radiusError, millimetersPerInch);
+      elements['limit-sigma'].value = formatInches(machine.qualificationLimits.sigma);
+      elements['limit-radius'].value = formatInches(machine.qualificationLimits.radiusError);
       elements['limit-sigma'].focus();
     }
   });
@@ -238,15 +316,16 @@ export function setupQualification(machine, changeSystem, leaveWorkstation, rele
     }
     write(elements.system, system ? stylusLabel(system) : 'No stylus mounted');
     write(elements['tip-no'], tip ? String(tip) : '—');
-    if (elements.orientation.value !== String(sphere.number)) elements.orientation.value = String(sphere.number);
+    write(elements.orientation, `Position ${sphere.number} · ${sphere.rotate}°`);
     elements.tip.disabled = busy || !system;
-    elements.mode.disabled = elements.parameter.disabled = elements.coverage.disabled = elements.orientation.disabled = busy;
-    elements.force.disabled = elements.dynamics.disabled = busy;
+    const coverage = running && run.kind === 'master' ? run.coverage : located?.coverage;
+    write(elements.coverage, formatMeasurement(coverage));
+    elements.mode.disabled = elements.parameter.disabled = elements.dynamics.disabled = busy;
     elements.custom.hidden = !custom;
     elements.activate.disabled = busy || !tip || tip === machine.mountedStylus;
     elements.activate.title = elements.tip.options.length <= 1 ? 'This stylus system has one tip.' : 'Activate the selected tip.';
     elements.locate.disabled = Boolean(locateBlocker);
-    elements.locate.title = locateBlocker || 'Locate the selected reference sphere position with the MasterProbe.';
+    elements.locate.title = locateBlocker || 'Set the sphere direction and calibrate with the MasterProbe.';
     elements['change-system'].disabled = busy || !machine.drives || machine.stopped || machine.mode !== 'AUTO' || Boolean(machine.fault);
     elements['limit-toggle'].disabled = busy;
     if (busy) limits.hidden = true;
@@ -258,28 +337,31 @@ export function setupQualification(machine, changeSystem, leaveWorkstation, rele
 
     write(elements['result-state'], result ? result.passed ? 'Qualified · Within limits' : 'Qualification outside limits' : 'Not qualified');
     elements['result-state'].dataset.status = result ? result.passed ? 'pass' : 'fail' : '';
-    write(elements['sphere-state'], located ? 'Located with MasterProbe' : 'Position selected · awaiting location');
+    write(elements['sphere-state'], located ? 'Located with MasterProbe' : 'Awaiting MasterProbe calibration');
+    const liveStylus = running && run.kind === 'stylus' && run.system === system?.id && run.tip === tip ? run.fit : null;
+    const liveSphere = running && run.kind === 'master' ? run.fit : null;
     writeFields('result', {
       name: elements.tip.selectedOptions[0]?.textContent.split(' · ')[0] ?? '—',
-      date: date(result?.at), dynamic: result ? result.dynamic ? 'Complete' : 'Static' : '—',
-      r: fixed(result?.radius, millimetersPerInch), s: fixed(result?.sigma, millimetersPerInch),
-      x: fixed(result?.x, millimetersPerInch), y: fixed(result?.y, millimetersPerInch), z: fixed(result?.z, millimetersPerInch),
+      date: date(result?.at), pressure: result ? String(result.pressure) : '—', dynamic: result ? result.dynamic ? 'Complete' : 'Static' : '—',
+      r: formatInches(result?.radius), s: formatInches(liveStylus?.sigma ?? result?.sigma),
+      x: formatInches(result?.x), y: formatInches(result?.y), z: formatInches(result?.z),
       type: 'VAST-XT',
     });
     writeFields('sphere', {
-      temperature: fixed(20), serial: '—', date: date(located?.at),
-      r: fixed(sphere.radiusInches), s: fixed(located?.sigma, millimetersPerInch),
-      x: fixed(located?.x, millimetersPerInch), y: fixed(located?.y, millimetersPerInch), z: fixed(located?.z, millimetersPerInch),
-      tilt: fixed(sphere.tilt), rotate: fixed(sphere.rotate),
+      temperature: formatMeasurement(20), serial: '—', date: date(located?.at),
+      r: formatMeasurement(sphere.radiusInches), s: formatInches(liveSphere?.sigma ?? located?.sigma),
+      x: formatInches(located?.x), y: formatInches(located?.y), z: formatInches(located?.z),
+      tilt: formatMeasurement(sphere.tilt), rotate: formatMeasurement(sphere.rotate),
     });
     const progress = running ? ` · ${run.samples.length}/${run.touches} touches${run.scanTotal ? ` · ${run.scans}/${run.scanTotal} scans` : ''}` : '';
     write(elements.message, manual ? feedback || `Manual qualification · ${run.samples.length} touches. Use SLOW and M-Point at the sphere.`
       : machine.plan ? machine.message + progress
         : feedback || (['complete', 'cancelled', 'failed'].includes(run?.state) ? machine.message : '')
-          || ready || (!located && machine.loaded !== masterStylus.id ? 'Ready to qualify using the simulator’s nominal sphere position.' : 'Ready to qualify.'));
+          || ready || 'Ready to qualify.');
   }
 
   return {
+    openMaster() { begin(true, 'dynamic'); },
     open() {
       releaseInputs();
       if (!dialog.open) dialog.showModal();

@@ -1,8 +1,8 @@
-import { axes, ports, stylusLabel } from './machine.js';
+import { axes, ports, stylusLabel, workpiece } from './machine.js';
 import { icon } from './icons.js';
-import { defaultPlan, inspectionBlocker, inspectionResults, practicePlan, runInspection, savedPlan } from './inspection.js';
+import { clearanceLimits, defaultPlan, heightTolerance, inspectionBlocker, inspectionResults, practicePlan, runInspection, savedPlan } from './inspection.js';
 import { createInspectionView } from './inspection-view.js';
-import { formatMeasurement } from './calibration.js';
+import { formatInches, millimetersPerInch } from './calibration.js';
 
 const sections = {
   cmm: ['CMM', 'wrench'], plan: ['Measurement Plan', 'planSheet'],
@@ -92,8 +92,8 @@ export function workstationLayout() {
                   <p>XY origin at block center. Z zero at the granite.</p>
                 </div>
                 <div data-inspection-properties="clearance" hidden>
-                  <label class="inspection-field">Clearance above block (mm)
-                    <input type="number" id="inspection-clearance" min="10" max="150" step="1" inputmode="numeric">
+                  <label class="inspection-field">Clearance above block (in)
+                    <input type="number" id="inspection-clearance" min="${formatInches(clearanceLimits.min)}" max="${formatInches(clearanceLimits.max)}" step="any" inputmode="decimal">
                   </label>
                 </div>
               </div>
@@ -103,11 +103,11 @@ export function workstationLayout() {
                 row('height', 'height', checkNames.height) + row('variation', 'range', checkNames.variation) +
                 '<li id="inspection-no-checks" class="tree-empty">Define a characteristic from the ribbon.</li>')}
               <div class="node-properties" data-inspection-properties="height" hidden>
-                <h3>Top height</h3><p>82.000 ± 0.050 mm from Z zero. Uses the point or the mean plane height.</p>
+                <h3>Top height</h3><p>${formatInches(workpiece.top)} ± ${formatInches(heightTolerance)} in from Z zero. Uses the point or the mean plane height.</p>
                 <button type="button" class="inspection-inline" data-inspection-action="remove-height">Remove characteristic</button>
               </div>
               <div class="node-properties" data-inspection-properties="variation" hidden>
-                <h3>Sample Z range</h3><p>Maximum spread of 0.050 mm across the four plane samples.</p>
+                <h3>Sample Z range</h3><p>Maximum spread of ${formatInches(heightTolerance)} in across the four plane samples.</p>
                 <button type="button" class="inspection-inline" data-inspection-action="remove-variation">Remove characteristic</button>
               </div>
             </section>
@@ -142,11 +142,11 @@ export function workstationLayout() {
         </section>
       </div>
       <footer class="workstation-footer">
-        <div class="workstation-positions" aria-label="Live machine coordinates in millimeters">
+        <div class="workstation-positions" aria-label="Live machine coordinates in inches">
           ${axes.map(axis => `<span><b>${axis.toUpperCase()}</b> <code data-inspection-axis="${axis}"></code></span>`).join('')}
         </div>
         <div id="inspection-message" role="status"></div>
-        <span class="workstation-units">mm</span>
+        <span class="workstation-units">in</span>
       </footer>
     </div>
   </dialog>
@@ -246,8 +246,8 @@ export function setupWorkstation(machine, close, releaseInputs) {
     query('#inspection-no-checks').hidden = Boolean(checks);
     text(query('#inspection-tree-name'), plan.name.trim() || 'Untitled measurement plan');
     text(query('#inspection-align-state'), plan.aligned ? 'Set' : 'Unset');
-    const validClearance = plan.clearance >= 10 && plan.clearance <= 150;
-    text(query('#inspection-clearance-state'), validClearance ? `${plan.clearance} mm` : 'Unset');
+    const validClearance = plan.clearance >= clearanceLimits.min && plan.clearance <= clearanceLimits.max;
+    text(query('#inspection-clearance-state'), validClearance ? `${formatInches(plan.clearance)} in` : 'Unset');
     lamp(query('#inspection-tab-lamp-plan'), plan.aligned && validClearance ? 'ready' : 'fault');
     lamp(query('#inspection-tab-lamp-checks'), checks ? 'ready' : 'off');
   }
@@ -259,14 +259,14 @@ export function setupWorkstation(machine, close, releaseInputs) {
     notice = feedback;
     planInput.value = plan.name;
     align.checked = plan.aligned;
-    clearance.value = plan.clearance;
+    clearance.value = formatInches(plan.clearance);
     syncPlan();
     showPane('plan');
     showResults(false);
   }
 
   function save() {
-    if (!plan.name.trim() || !(plan.clearance >= 10 && plan.clearance <= 150)) {
+    if (!plan.name.trim() || !(plan.clearance >= clearanceLimits.min && plan.clearance <= clearanceLimits.max)) {
       notice = 'Enter a plan name and a valid clearance before saving.';
       showPane('plan', plan.name.trim() ? 'clearance' : 'plan');
       return;
@@ -353,7 +353,17 @@ export function setupWorkstation(machine, close, releaseInputs) {
   }
   planInput.addEventListener('input', () => { plan.name = planInput.value; notice = ''; syncPlan(); });
   align.addEventListener('change', () => { plan.aligned = align.checked; notice = ''; syncPlan(); });
-  clearance.addEventListener('input', () => { plan.clearance = clearance.valueAsNumber; notice = ''; syncPlan(); });
+  clearance.addEventListener('input', () => {
+    const value = clearance.valueAsNumber;
+    if (value === Number(clearance.min)) plan.clearance = clearanceLimits.min;
+    else if (value === Number(clearance.max)) plan.clearance = clearanceLimits.max;
+    else plan.clearance = value * millimetersPerInch;
+    notice = '';
+    syncPlan();
+  });
+  clearance.addEventListener('change', () => {
+    if (Number.isFinite(plan.clearance)) clearance.value = formatInches(plan.clearance);
+  });
   query('#workstation-close').addEventListener('click', () => dialog.close());
   query('#open-cmm-settings').addEventListener('click', () => {
     releaseInputs();
@@ -371,10 +381,10 @@ export function setupWorkstation(machine, close, releaseInputs) {
     text(query('#inspection-run-status'), !run ? 'Run the plan to capture samples from the simulator.' :
       `${run.name} · ${run.state === 'running' ? 'Measuring' : run.state === 'complete' ? 'Complete' : 'Stopped'} · ${run.samples.length}/${run.count} samples`);
     const results = run ? inspectionResults(run) : [];
-    query('#inspection-result-table').innerHTML = results.length ? `<table><thead><tr><th scope="col">Characteristic</th><th scope="col">Actual (mm)</th><th scope="col">Limit (mm)</th><th scope="col">Result</th></tr></thead>
-      <tbody>${results.map(item => `<tr><th scope="row">${item.name}</th><td>${formatMeasurement(item.value)}</td><td>${item.limit}</td><td class="${item.pass ? 'result-pass' : 'result-fail'}">${item.pass ? 'Pass' : 'Fail'}</td></tr>`).join('')}</tbody></table>` : '';
-    query('#inspection-samples').innerHTML = run?.samples.length ? `<table><caption>Fixture coordinates (mm)</caption><thead><tr><th scope="col">Sample</th><th scope="col">X</th><th scope="col">Y</th><th scope="col">Z</th></tr></thead>
-      <tbody>${run.samples.map(sample => `<tr><th scope="row">${sample.feature}</th>${axes.map(a => `<td>${formatMeasurement(sample[a])}</td>`).join('')}</tr>`).join('')}</tbody></table>` : '';
+    query('#inspection-result-table').innerHTML = results.length ? `<table><thead><tr><th scope="col">Characteristic</th><th scope="col">Actual (in)</th><th scope="col">Limit (in)</th><th scope="col">Result</th></tr></thead>
+      <tbody>${results.map(item => `<tr><th scope="row">${item.name}</th><td>${formatInches(item.value)}</td><td>${item.limit}</td><td class="${item.pass ? 'result-pass' : 'result-fail'}">${item.pass ? 'Pass' : 'Fail'}</td></tr>`).join('')}</tbody></table>` : '';
+    query('#inspection-samples').innerHTML = run?.samples.length ? `<table><caption>Fixture coordinates (in)</caption><thead><tr><th scope="col">Sample</th><th scope="col">X</th><th scope="col">Y</th><th scope="col">Z</th></tr></thead>
+      <tbody>${run.samples.map(sample => `<tr><th scope="row">${sample.feature}</th>${axes.map(a => `<td>${formatInches(sample[a])}</td>`).join('')}</tr>`).join('')}</tbody></table>` : '';
     if (run?.state === 'complete' || run?.state === 'stopped') showResults(true);
   }
 
@@ -419,7 +429,7 @@ export function setupWorkstation(machine, close, releaseInputs) {
       if (settings.open) updateSettingsReadout();
       text(message, machine.plan || pane === 'cmm' ? machine.message : notice || blocker || 'Ready to run the measurement plan.');
       const tip = machine.tipPosition;
-      for (const position of positions) text(position, formatMeasurement(tip[position.dataset.inspectionAxis]));
+      for (const position of positions) text(position, formatInches(tip[position.dataset.inspectionAxis]));
       runButton.disabled = Boolean(blocker);
       runButton.hidden = running;
       stop.hidden = !running;

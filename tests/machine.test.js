@@ -154,29 +154,37 @@ test('the master gauge length changes only the tip readout and every ruby clears
   assert.equal(m.position.z, 10);
 });
 
-test('master calibration swaps the tool, contacts the sphere and scans the equator at two rates', () => {
+const masterSettings = { number: 1, coverage: 180, mode: 'dynamic', pressure: 200 };
+
+test('master calibration swaps the tool, samples eight per ring and scans the equator then upper lateral', () => {
   const m = new Machine();
   m.speed = 100;
-  assert.ok(m.startMasterCalibration());
-  const scanFrames = [0, 0];
-  const radius = referenceSphere.diameter / 2 + masterStylus.diameter / 2;
-  for (let i = 0; i < 2500 && m.plan; i++) {
+  assert.ok(m.startMasterCalibration(masterSettings));
+  const scans = m.plan.steps.filter(step => step.circle);
+  assert.deepEqual(scans.map(step => [step.rate, step.circle.angle]), [[5, 2 * Math.PI], [5, Math.PI], [10, 2 * Math.PI], [10, Math.PI]]);
+  const radius = referenceSphere.radius + masterStylus.diameter / 2;
+  let maxLateralHeight = 0;
+  for (let i = 0; i < 4000 && m.plan; i++) {
     const step = m.plan.steps[m.plan.index];
     m.update(0.05, still);
     if (!step.circle) continue;
     const tip = m.tipPosition;
-    const distance = Math.hypot(tip.x - referenceSphere.x, tip.y - referenceSphere.y);
-    assert.ok(Math.abs(distance - radius) < 1e-8);
-    assert.ok(Math.abs(tip.z + masterStylus.diameter / 2 - referenceSphere.z) < 1e-8);
-    scanFrames[step.rate === 8 ? 0 : 1]++;
+    const z = tip.z + masterStylus.diameter / 2 - referenceSphere.z;
+    assert.ok(Math.abs(Math.hypot(tip.x - referenceSphere.x, tip.y - referenceSphere.y, z) - radius) < 1e-8);
+    if (step.circle.angle === Math.PI) {
+      assert.ok(Math.abs(tip.y - referenceSphere.y) < 1e-8);
+      assert.ok(z > -1e-8);
+      maxLateralHeight = Math.max(maxLateralHeight, z);
+    } else assert.ok(Math.abs(z) < 1e-8);
   }
+  assert.ok(maxLateralHeight > radius - .001);
   assert.equal(m.loaded, masterStylus.id);
-  assert.ok(scanFrames[0] > 4 * scanFrames[1] && scanFrames[1] > 0);
   assert.equal(m.calibration.state, 'complete');
-  assert.equal(m.calibration.contacts, 5);
-  assert.equal(m.calibration.scans, 2);
+  assert.equal(m.calibration.samples.length, 25);
+  assert.equal(m.calibration.scans, 4);
+  assert.ok(m.calibration.resultSphere.sigma > 0);
   for (const axis of ['x', 'y', 'z', 'diameter']) {
-    assert.ok(Math.abs(m.calibration.sphere[axis] - referenceSphere[axis]) < 1e-8);
+    assert.ok(Math.abs(m.calibration.resultSphere[axis] - referenceSphere[axis]) < .001);
   }
 });
 
@@ -184,19 +192,25 @@ test('calibration cancelled on the equator preserves the mounted master and can 
   const m = new Machine();
   m.loaded = masterStylus.id;
   m.speed = 100;
-  assert.ok(m.startMasterCalibration());
+  assert.ok(m.startMasterCalibration(masterSettings));
   run(m, () => m.message.includes('Slow equator scan'));
   m.update(0.05, still);
   assert.ok(m.touching);
   m.emergencyStop();
   assert.equal(m.calibration.state, 'cancelled');
   assert.equal(m.touching, false);
+  assert.equal(m.sphereRecords[1], undefined);
   m.releaseStop();
   m.enableDrives();
-  assert.ok(m.startMasterCalibration());
-  run(m, () => !m.plan);
+  assert.ok(m.startMasterCalibration(masterSettings));
+  finishMaster(m);
   assert.equal(m.calibration.state, 'complete');
 });
+
+function finishMaster(machine) {
+  for (let i = 0; i < 4000 && machine.plan; i++) machine.update(.05, still);
+  assert.equal(machine.plan, null);
+}
 
 test('console separates host keys, MAN probe clamps and travel direction locks', () => {
   const m = new Machine();

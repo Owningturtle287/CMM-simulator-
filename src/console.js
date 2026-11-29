@@ -1,11 +1,11 @@
 import { axes, maxRate, probingRate } from './machine.js';
+import { formatInches } from './calibration.js';
 
 const sides = ['Front', 'Left', 'Rear', 'Right'];
 const keyLetters = { 0: '+0', 1: '-,@', 2: 'abc', 3: 'def', 4: 'ghi', 5: 'jkl', 6: 'mno', 7: 'pqrs', 8: 'tuv', 9: 'wxyz' };
 const display = (name, read) => ({ name, read });
 const item = (name, action) => ({ name, action });
 const menu = (name, children) => ({ name, children });
-const formatAxis = (value) => value.toFixed(6);
 
 export class Console {
   numeric = true;
@@ -30,12 +30,12 @@ export class Console {
       menu('Display data', [
         display('Position D17', () => {
           const tip = m.tipPosition;
-          return axes.map(a => `${a.toUpperCase()}  ${formatAxis(tip[a])} mm`);
+          return axes.map(a => `${a.toUpperCase()}  ${formatInches(tip[a])} in`);
         }),
-        display('Velocity D18', () => axes.map(a => `${a.toUpperCase()}  ${formatAxis(m.velocity[a])} mm/s`)),
+        display('Velocity D18', () => axes.map(a => `${a.toUpperCase()}  ${formatInches(m.velocity[a])} in/s`)),
         display('Status D16X', () => [m.drives ? 'DRIVES ON' : 'DRIVES OFF', m.plan ? 'CNC TRAVEL' : m.mode, m.fault || sides[m.side]]),
         display('Probe data', () => [m.loaded ? `System ${m.loaded} / stylus 1` : 'No stylus mounted', 'VAST XT gold', m.scan ? 'Scanning enabled' : 'Scanning disabled']),
-        display('Scales', () => ['Machine frame', '+X right · +Y rear', '+Z up · mm']),
+        display('Scales', () => ['Machine frame', '+X right · +Y rear', '+Z up · in']),
       ]),
       menu('CMM menu', [
         item('Reference travel', () => this.extendedFunction(12)),
@@ -275,7 +275,7 @@ export class Console {
       mode: m.stopped ? 'E-STOP' : m.plan ? 'CNC' : m.drives ? m.mode : 'DRIVES OFF',
       stylus: m.loaded ? 'STYLUS 1' : 'NO STYLUS',
       session: this.sessionName,
-      speed: `${m.scan ? 'SCAN · ' : ''}${m.speed}% · ${m.slow ? probingRate : maxRate}`,
+      speed: `${m.scan ? 'SCAN · ' : ''}${m.speed}% · ${formatInches(m.slow ? probingRate : maxRate)} in/s`,
     };
   }
 }

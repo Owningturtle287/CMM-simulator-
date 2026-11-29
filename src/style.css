@@ -204,7 +204,7 @@ h2 { margin: 0; }
   color: var(--muted);
   font-size: 11px;
 }
-.work-envelope b { color: #455b72; font: 650 11px var(--mono); }
+.work-envelope b { text-align: right; color: #455b72; font: 650 11px var(--mono); }
 .state .card-heading { margin-bottom: 8px; }
 .state .card-heading > span { color: #12539a; background: #e7f0fe; }
 .state-line { display: flex; justify-content: space-between; gap: 8px; align-items: center; min-height: 24px; font-size: 11px; color: var(--muted); }

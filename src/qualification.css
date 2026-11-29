@@ -130,3 +130,36 @@
 @media (max-width: 520px) and (orientation: portrait) {
   #qualification-dialog { width: calc(100% - 12px); }
 }
+
+#qualification-steps {
+  --step-top: max(8px, env(safe-area-inset-top));
+  --step-bottom: max(8px, env(safe-area-inset-bottom));
+  --step-left: max(8px, env(safe-area-inset-left));
+  --step-right: max(8px, env(safe-area-inset-right));
+  position: fixed;
+  inset: var(--step-top) var(--step-right) var(--step-bottom) var(--step-left);
+  width: min(380px, calc(100% - var(--step-left) - var(--step-right)));
+  max-height: calc(100dvh - var(--step-top) - var(--step-bottom));
+  padding: 0;
+  border: 1px solid #9fb2c3;
+  border-radius: 10px;
+  background: #f7fafc;
+  color: #20374f;
+}
+#qualification-steps p { margin: 0 0 8px; font-size: 13px; }
+#qualification-steps [data-qual-step=confirm] { font-size: 16px; font-weight: 700; }
+.qualification-step-fields { display: grid; gap: 8px; }
+#qual-step-message:empty { display: none; }
+#qual-step-message { color: #952e48; }
+#qualification-steps .qualification-footer { justify-content: end; }
+#qualification-steps button {
+  min-width: 68px;
+  min-height: 35px;
+  padding: 4px 8px;
+  border: 1px solid #b6c9da;
+  border-radius: 5px;
+  background: #f8fbfe;
+  color: #294861;
+  font-weight: 700;
+}
+#qualification-steps #qual-step-next { background: #1c6693; border-color: #14577f; color: #fff; }

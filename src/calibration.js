@@ -1,5 +1,7 @@
 export const millimetersPerInch = 25.4;
 export const formatMeasurement = value => Number.isFinite(value) ? (Math.abs(value) < .0000005 ? 0 : value).toFixed(6) : '—';
+export const formatInches = millimeters => formatMeasurement(millimeters / millimetersPerInch);
+export const pressureLimits = [100, 200, 300, 400];
 
 const radiusInches = .590600;
 const radius = radiusInches * millimetersPerInch;
@@ -30,13 +32,30 @@ export function systemStyli(system) {
 export const qualificationModes = {
   tensor: { label: 'Tensor' },
   dynamic: { label: 'Dyn. tensor', dynamic: true },
-  six: { label: 'Six Points', touches: 6 },
+  six: { label: 'Six Points · layered geometry' },
   manual: { label: 'Manual', manual: true },
   'dynamic-repeat': { label: 'Dyn. Tensor Re-qualification', repeat: true, dynamic: true },
   'tensor-repeat': { label: 'Tensor Re-qualification', repeat: true },
-  'geometry-repeat': { label: 'Geometry Re-qualification', repeat: true, touches: 6 },
+  'geometry-repeat': { label: 'Geometry Re-qualification', repeat: true },
   'manual-repeat': { label: 'Manual Re-qualification', repeat: true, manual: true },
 };
+
+const ringSampleCount = 8;
+const crown = [0, 0, 1];
+
+export function qualificationDirections(coverage) {
+  const polarLimit = coverage * Math.PI / 360;
+  const rings = Math.ceil(coverage / 60);
+  const directions = [crown];
+  for (let ring = 1; ring <= rings; ring++) {
+    const polar = polarLimit * ring / rings;
+    for (let sample = 0; sample < ringSampleCount; sample++) {
+      const azimuth = sample * 2 * Math.PI / ringSampleCount;
+      directions.push([Math.cos(azimuth) * Math.sin(polar), Math.sin(azimuth) * Math.sin(polar), Math.cos(polar)]);
+    }
+  }
+  return directions;
+}
 
 export function qualificationSteps(sphere, stylus, tipOffset, options, capture, scanComplete) {
   const { x, y, z, radius } = sphere;
@@ -44,69 +63,61 @@ export function qualificationSteps(sphere, stylus, tipOffset, options, capture, 
   const contactRadius = radius + ruby;
   const centerZ = z - ruby - tipOffset;
   const safeZ = z + 75 - tipOffset;
-  const { touches = 5, coverage = 90, dynamics = 100, scans = [] } = options;
-  const angle = coverage * Math.PI / 360;
-  const directions = [[0, 0, 1]];
-  for (let i = 0; i < touches - 1; i++) {
-    const around = i * 2 * Math.PI / (touches - 1);
-    directions.push([Math.cos(around) * Math.sin(angle), Math.sin(around) * Math.sin(angle), Math.cos(angle)]);
-  }
+  const { directions, dynamics, scans } = options;
   const point = ([dx, dy, dz], distance) =>
     ({ x: x + dx * distance, y: y + dy * distance, z: centerZ + dz * distance });
   const steps = [];
-  function approachPoint(approach, label) {
-    steps.push(
-      { goal: { x: approach.x, y: approach.y }, label: 'Positioning over the reference sphere' },
-      { goal: approach, label, rate: 115 },
-    );
-  }
-  function retract(approach) {
-    steps.push(
-      { goal: approach, label: 'Retracting from the reference sphere', rate: 55 },
-      { goal: { z: safeZ }, label: 'Moving to sphere clearance', rate: 140 },
-    );
+  function raise() {
+    steps.push({ goal: { z: safeZ }, label: 'Moving to sphere clearance', rate: 140 });
   }
   for (const [index, direction] of directions.entries()) {
-    const approach = point(direction, contactRadius + 7);
-    approachPoint(approach, 'Approaching the reference sphere');
-    steps.push({
-      goal: point(direction, contactRadius), label: index === 0 && options.locate
-        ? 'Locating reference sphere · Top contact' : `Probing reference sphere · Touch ${index + 1} of ${touches}`,
-      rate: 8 * dynamics / 100, dwell: .2, contact: true, action: capture,
-    });
-    retract(approach);
-  }
-  for (const scan of scans) {
-    const u = scan.u ?? [1, 0, 0];
-    const approach = point(u, contactRadius + 7);
-    approachPoint(approach, 'Approaching the scanning path');
+    const approach = point(direction, contactRadius + 6);
+    const layer = Math.ceil(index / ringSampleCount);
+    const number = ((index - 1) % ringSampleCount) + 1;
     steps.push(
-      { goal: point(u, contactRadius), label: 'Contacting the scan start', rate: 8 * dynamics / 100, contact: true },
-      { label: `Dynamic Tensor · ${scan.label}`, rate: scan.rate, action: scanComplete,
-        circle: { x, y, z: centerZ, radius: contactRadius, direction: scan.direction, distance: 0, u, v: scan.v ?? [0, 1, 0] } },
+      { goal: approach, label: 'Approaching the reference sphere', rate: 115 },
+      { goal: point(direction, contactRadius), label: index === 0 ? 'Probing reference sphere · Crown'
+        : `Probing reference sphere · Layer ${layer}, point ${number}/${ringSampleCount}`,
+        rate: 8 * dynamics / 100, dwell: .13, contact: true, action: capture },
+      { goal: approach, label: 'Retracting from the reference sphere', rate: 55 },
     );
-    retract(approach);
+  }
+  raise();
+  for (const scan of scans) {
+    const approach = point(scan.u, contactRadius + 6);
+    steps.push(
+      { goal: { x: approach.x, y: approach.y }, label: 'Positioning over the scanning path' },
+      { goal: approach, label: 'Approaching the scanning path', rate: 115 },
+      { goal: point(scan.u, contactRadius), label: 'Contacting the scan start', rate: 8 * dynamics / 100, contact: true },
+      { label: `Dynamic Tensor · ${scan.label}`, rate: scan.rate, action: scanComplete,
+        circle: { x, y, z: centerZ, radius: contactRadius, angle: scan.angle, distance: 0, u: scan.u, v: scan.v } },
+      { goal: point(scan.end, contactRadius + 6), label: 'Retracting from the scan', rate: 55 },
+    );
+    raise();
   }
   return steps;
 }
 
-export const demonstrationScans = [
-  { label: 'Slow equator scan', rate: 8, direction: 1 },
-  { label: 'Fast equator scan', rate: 40, direction: -1 },
-];
-
-export function tensorScans() {
-  const angle = 8 * Math.PI / 180;
-  const flat = [1, 0, 0], across = [0, 1, 0];
-  const tracks = [
-    [flat, across],
-    [flat, [0, Math.cos(angle), Math.sin(angle)]],
-    [[Math.cos(angle), 0, Math.sin(angle)], across],
+export const tensorScans = [5, 10].flatMap((rate, index) => {
+  const pass = index ? 'Fast' : 'Slow';
+  const start = [1, 0, 0];
+  return [
+    { label: `${pass} equator scan`, angle: 2 * Math.PI, rate, u: start, v: [0, 1, 0], end: start },
+    { label: `${pass} 180° lateral scan`, angle: Math.PI, rate, u: start, v: [0, 0, 1], end: [-1, 0, 0] },
   ];
-  return tracks.flatMap(([u, v], index) => [
-    { label: `Track ${index + 1} · 5 mm/s`, rate: 5, direction: 1, u, v },
-    { label: `Track ${index + 1} · 50 mm/s`, rate: 50, direction: -1, u, v },
-  ]);
+});
+
+export function sampledContact(position, sphere, stylusRadius, tipOffset, index, sequence) {
+  if (!index) return { ...position };
+  const targetSigma = (4 + (sequence * 37 % 23) / 10) * 1e-6 * millimetersPerInch;
+  const phase = index * Math.PI / 2 + sequence * 2.4 + Math.floor((index - 1) / ringSampleCount) * 1.3;
+  const error = targetSigma * Math.SQRT2 * Math.sin(phase);
+  const dx = position.x - sphere.x;
+  const dy = position.y - sphere.y;
+  const dz = position.z + tipOffset + stylusRadius - sphere.z;
+  const length = Math.hypot(dx, dy, dz);
+  const fraction = error / length;
+  return { x: position.x + dx * fraction, y: position.y + dy * fraction, z: position.z + dz * fraction };
 }
 
 // Fit the sampled datum positions in centered coordinates to keep the solution well conditioned.
