@@ -21,6 +21,18 @@ function row(key, glyph, label, detail = '') {
   return `<li><button type="button" data-inspection-node="${key}">${icon(glyph)}<span>${label}</span>${detail}</button></li>`;
 }
 
+const expandablePlanRows = ['alignment', 'clearance', 'strategy', 'temperature'];
+
+function planRow(key, glyph, label, detail = '', lamp = false) {
+  const expansion = expandablePlanRows.includes(key) ? `aria-expanded="false" aria-controls="inspection-plan-${key}"` : '';
+  const binding = key === 'rotary' ? 'disabled' : `data-inspection-node="${key}"`;
+  return `<button type="button" class="measurement-plan-row" ${binding} ${expansion}>
+    <span class="measurement-plan-state">${lamp ? `<i class="inspection-lamp" id="inspection-plan-${key}-lamp" aria-hidden="true"></i>` : ''}</span>
+    <span class="measurement-plan-icon">${icon(glyph)}</span>
+    <span class="measurement-plan-label">${label}${detail}</span>
+  </button>`;
+}
+
 function tree(glyph, title, content) {
   return `<details class="inspection-tree" open><summary>${icon(glyph)}<span>${title}</span></summary><ul>${content}</ul></details>`;
 }
@@ -80,21 +92,31 @@ export function workstationLayout() {
               </div>
             </section>
             <section id="inspection-plan" class="inspection-pane" role="tabpanel" aria-labelledby="inspection-tab-plan">
-              ${tree('document', '<span id="inspection-tree-name"></span>',
-                row('plan', 'document', 'Plan properties') + row('alignment', 'axes', 'Base alignment', '<small id="inspection-align-state"></small>') +
-                row('clearance', 'plane', 'Clearance plane', '<small id="inspection-clearance-state"></small>'))}
-              <div class="node-properties">
-                <div data-inspection-properties="plan">
-                  <label class="inspection-field">Plan name <input id="inspection-name" type="text" maxlength="64"></label>
-                </div>
-                <div data-inspection-properties="alignment" hidden>
-                  <h3>Base alignment</h3><label class="inspection-check"><input type="checkbox" id="inspection-align"> Use reference block alignment</label>
+              <label class="inspection-field measurement-plan-name">Plan name
+                <input id="inspection-name" type="text" maxlength="64">
+              </label>
+              <div class="measurement-plan-list">
+                ${planRow('alignment', 'alignmentSettings', 'Base / Start Alignment', '<small id="inspection-align-state"></small>', true)}
+                <div class="node-properties measurement-plan-detail" id="inspection-plan-alignment" data-inspection-properties="alignment" hidden>
+                  <label class="inspection-check"><input type="checkbox" id="inspection-align"> Use reference block alignment</label>
                   <p>XY origin at block center. Z zero at the granite.</p>
                 </div>
-                <div data-inspection-properties="clearance" hidden>
+                ${planRow('rotary', 'rotarySettings', 'Rotary Table', '<small>Requires rotary table</small>', true)}
+                ${planRow('clearance', 'clearanceSettings', 'Clearance Plane', '<small id="inspection-clearance-state"></small>', true)}
+                <div class="node-properties measurement-plan-detail" id="inspection-plan-clearance" data-inspection-properties="clearance" hidden>
                   <label class="inspection-field">Clearance above block (in)
                     <input type="number" id="inspection-clearance" min="${formatInches(clearanceLimits.min)}" max="${formatInches(clearanceLimits.max)}" step="any" inputmode="decimal">
                   </label>
+                </div>
+                ${planRow('reports', 'reportSettings', 'Multiple Report')}
+                ${planRow('feature-editor', 'featureEditor', 'Measurement Plan Editor Features')}
+                ${planRow('strategy', 'strategySettings', 'Variable strategy assignment')}
+                <div class="node-properties measurement-plan-detail" id="inspection-plan-strategy" data-inspection-properties="strategy" hidden>
+                  <p id="inspection-strategy-state"></p>
+                </div>
+                ${planRow('temperature', 'temperatureSettings', 'Temperature Compensation', '<small>Inactive</small>', true)}
+                <div class="node-properties measurement-plan-detail" id="inspection-plan-temperature" data-inspection-properties="temperature" hidden>
+                  <p>Nominal fixture temperature · 20.000000 °C</p>
                 </div>
               </div>
             </section>
@@ -191,7 +213,9 @@ export function setupWorkstation(machine, close, releaseInputs) {
   const ribbonResult = query('.ribbon-tool[data-inspection-action="results"]');
   const viewName = query('#inspection-view-name');
   const positions = all('[data-inspection-axis]');
-  let plan = defaultPlan(), run, pane = 'plan', selected = 'plan', notice = '';
+  const editor = query('.workstation-editor');
+  const planLamps = Object.fromEntries(['alignment', 'clearance', 'temperature'].map(id => [id, query(`#inspection-plan-${id}-lamp`)]));
+  let plan = defaultPlan(), run, pane = 'plan', selected = '', notice = '';
   let view, showClearance = false, reportKey, screenKey, viewKey, saved;
   try { saved = savedPlan(JSON.parse(localStorage.getItem(storageKey))); } catch {}
 
@@ -213,10 +237,11 @@ export function setupWorkstation(machine, close, releaseInputs) {
   function selectNode(id) {
     selected = id;
     for (const item of Object.values(nodes)) item.setAttribute('aria-current', String(item.dataset.inspectionNode === selected));
+    for (const name of expandablePlanRows) nodes[name].setAttribute('aria-expanded', String(selected === name));
     for (const panel of properties) panel.hidden = panel.dataset.inspectionProperties !== selected;
   }
 
-  function showPane(id, node = id === 'plan' ? 'plan' : '') {
+  function showPane(id, node = '') {
     pane = id;
     for (const tab of tabs) {
       const active = tab.dataset.inspectionPane === pane;
@@ -224,9 +249,10 @@ export function setupWorkstation(machine, close, releaseInputs) {
       tab.tabIndex = active ? 0 : -1;
       query('#' + tab.getAttribute('aria-controls')).hidden = !active;
     }
-    if (node) query(`#inspection-${id} .inspection-tree`).open = true;
+    const tree = query(`#inspection-${id} .inspection-tree`);
+    if (node && tree) tree.open = true;
     selectNode(node);
-    query('.workstation-editor').scrollTop = 0;
+    editor.scrollTop = 0;
   }
 
   function showResults(show) {
@@ -244,10 +270,16 @@ export function setupWorkstation(machine, close, releaseInputs) {
     text(query('#inspection-check-count'), String(checks));
     query('#inspection-no-features').hidden = Boolean(features);
     query('#inspection-no-checks').hidden = Boolean(checks);
-    text(query('#inspection-tree-name'), plan.name.trim() || 'Untitled measurement plan');
-    text(query('#inspection-align-state'), plan.aligned ? 'Set' : 'Unset');
+    text(query('#inspection-align-state'), plan.aligned ? plan.name.trim() || 'Reference block alignment' : 'Unset');
+    text(query('#inspection-strategy-state'), [
+      plan.features.point ? 'Top point · 1 touch' : '',
+      plan.features.plane ? 'Top plane · 4 touches' : '',
+    ].filter(Boolean).join(' • ') || 'Add a feature to see its probing strategy.');
+    lamp(planLamps.alignment, plan.aligned ? 'ready' : 'fault');
+    lamp(planLamps.temperature, 'motion');
     const validClearance = plan.clearance >= clearanceLimits.min && plan.clearance <= clearanceLimits.max;
     text(query('#inspection-clearance-state'), validClearance ? `${formatInches(plan.clearance)} in` : 'Unset');
+    lamp(planLamps.clearance, validClearance ? 'ready' : 'fault');
     lamp(query('#inspection-tab-lamp-plan'), plan.aligned && validClearance ? 'ready' : 'fault');
     lamp(query('#inspection-tab-lamp-checks'), checks ? 'ready' : 'off');
   }
@@ -268,7 +300,8 @@ export function setupWorkstation(machine, close, releaseInputs) {
   function save() {
     if (!plan.name.trim() || !(plan.clearance >= clearanceLimits.min && plan.clearance <= clearanceLimits.max)) {
       notice = 'Enter a plan name and a valid clearance before saving.';
-      showPane('plan', plan.name.trim() ? 'clearance' : 'plan');
+      showPane('plan', plan.name.trim() ? 'clearance' : '');
+      (plan.name.trim() ? clearance : planInput).focus();
       return;
     }
     try {
@@ -347,8 +380,16 @@ export function setupWorkstation(machine, close, releaseInputs) {
   }
   for (const [name, btn] of Object.entries(nodes)) {
     btn.addEventListener('click', () => {
-      selectNode(name);
-      if (name === 'clearance') toggleClearance(true);
+      if (name === 'feature-editor') {
+        showPane('features');
+        query('#inspection-tab-features').focus();
+        return;
+      }
+      const next = pane === 'plan' && selected === name && name !== 'reports' ? '' : name;
+      selectNode(next);
+      if (name === 'reports') showResults(true);
+      if (name === 'clearance') toggleClearance(Boolean(next));
+      if (pane === 'plan' && next) query(`[data-inspection-properties="${name}"]`)?.scrollIntoView({ block: 'nearest' });
     });
   }
   planInput.addEventListener('input', () => { plan.name = planInput.value; notice = ''; syncPlan(); });

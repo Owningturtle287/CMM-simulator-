@@ -838,6 +838,7 @@ export function createScene(container, onWorkstation) {
     return new THREE.Vector3(x, y + 0.096, z);
   }
   const setView = name => {
+    returnPose = null;
     cameraMotion = null;
     control.enabled = true;
     selectedView = name;

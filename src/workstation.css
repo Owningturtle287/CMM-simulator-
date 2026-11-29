@@ -217,12 +217,6 @@
 .inspection-tree summary::before { content: '›'; margin-left: 2px; font-size: 13px; }
 .inspection-tree[open] summary::before { transform: rotate(90deg); }
 .inspection-tree summary svg, .inspection-tree button svg { flex: none; font-size: 15px; }
-#inspection-tree-name {
-  display: block;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 .inspection-tree summary > span { min-width: 0; }
 .inspection-tree summary small {
   padding: 1px 4px;
@@ -278,6 +272,41 @@
 .workstation-shell .cmm-action:disabled { opacity: 1; }
 .cmm-action:disabled .cmm-action-icon { opacity: .55; }
 .cmm-action small { display: block; margin-top: 2px; color: #53677b; font-size: 11px; font-weight: 600; }
+.measurement-plan-name { margin: 8px 9px 0; }
+.measurement-plan-list { display: grid; gap: 3px; padding: 0 6px 8px; }
+.workstation-shell .measurement-plan-row {
+  display: grid;
+  grid-template-columns: 6px 40px minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 46px;
+  padding: 3px 5px;
+  border: 1px solid #e4ebf1;
+  background: #fff;
+  text-align: left;
+}
+.workstation-shell .measurement-plan-row:not(:disabled):hover,
+.workstation-shell .measurement-plan-row[aria-current=true] {
+  border-color: #bdd4ea;
+  background: var(--station-selected);
+}
+.workstation-shell .measurement-plan-row:disabled { opacity: .64; }
+.measurement-plan-state .inspection-lamp { width: 5px; height: 29px; }
+.measurement-plan-icon {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 36px;
+  color: #385a76;
+  border: 1px solid #bfcede;
+  border-radius: 6px;
+  background: linear-gradient(#f8fbfd, #e7eff6);
+  font-size: 26px;
+}
+.measurement-plan-label { overflow-wrap: anywhere; font-size: 12px; font-weight: 720; line-height: 1.2; }
+.measurement-plan-label small { display: block; margin-top: 2px; color: #516a80; font-size: 10px; font-weight: 600; }
+.node-properties.measurement-plan-detail { border: 1px solid #dee8ef; border-radius: 5px; }
 #cmm-settings-dialog { width: min(360px, calc(100% - 30px)); }
 .cmm-settings-status > div, .cmm-settings-speed { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px; }
 .cmm-settings-status > div { padding: 5px 0; border-bottom: 1px solid #e3ebf2; }
@@ -416,6 +445,12 @@
   .workstation-shell .cmm-action { gap: 6px; font-size: 12px; }
   .cmm-action-icon { width: 33px; height: 31px; font-size: 21px; }
   .cmm-action > .inspection-lamp { height: 25px; }
+  .measurement-plan-name { margin: 5px 6px 0; }
+  .measurement-plan-list { padding: 0 4px 5px; }
+  .workstation-shell .measurement-plan-row { grid-template-columns: 5px 32px minmax(0, 1fr); min-height: 36px; gap: 5px; padding: 2px 4px; }
+  .measurement-plan-icon { width: 32px; height: 30px; font-size: 22px; }
+  .measurement-plan-state .inspection-lamp { height: 24px; }
+  .measurement-plan-label { font-size: 11px; }
   .inspection-tree summary, .inspection-tree button { min-height: 25px; }
   #inspection-message { font-size: 10px; }
 }

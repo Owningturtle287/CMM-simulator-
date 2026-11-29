@@ -1,4 +1,7 @@
 const wrench = '<path d="M21 4.5 18 7.6l-2-.6-.6-2L18.5 2A5.5 5.5 0 0 0 12 8.6l-8.1 8.1a2.4 2.4 0 1 0 3.4 3.4l8.1-8.1A5.5 5.5 0 0 0 21 4.5Z"/>';
+const gear = `<g transform="translate(12 12)" fill="currentColor" stroke-width="1">
+  <path fill-rule="evenodd" d="m4.4 0 1.2.3.4 1.2 1.2.6 1.2-.4.9.9-.4 1.2.6 1.2 1.2.4v1.3l-1.2.4-.6 1.2.4 1.2-.9.9-1.2-.4-1.2.6-.4 1.2H4.4L4 10.6l-1.2-.6-1.2.4-.9-.9.4-1.2-.6-1.2L0 6.7V5.4l1.1-.4.6-1.2-.4-1.2.9-.9 1.2.4L4 1.2 4.4 0ZM5.2 3.8a2.1 2.1 0 1 0 0 4.2 2.1 2.1 0 0 0 0-4.2Z"/>
+</g>`;
 
 const paths = {
   rack: '<path d="M3 19v-5h18v5M5 19v-5m14 5v-5M7 6v5m5-5v5m5-5v5M5 6h4m1 0h4m1 0h4"/>',
@@ -38,6 +41,13 @@ const paths = {
   planSheet: '<path d="M4 3h10l4 4v6M4 3v18h8M14 3v5h4M7 8h4m-4 4h6m-6 4h4"/><path d="m17 13 1-1 2 1 .2 1.3 1.3.7v2.4l-1.3.7-.2 1.4-2 1-1.2-.7-1.3.3-1.7-1.6.4-1.4-.5-1.2 1.3-1.9 1.3.1Z"/><circle cx="18" cy="16.5" r="1.15"/>',
   toleranceFrame: '<rect x="3" y="6" width="18" height="12" rx="1"/><path d="M10 6v12m6-12v12M5 14l3-4m4 2h2m-1-1v2m5-1h1"/>',
   featureSolids: '<path d="m6 4 4 10c0 1-2 2-4 2s-4-1-4-2L6 4ZM13 5v6c0 1 1.8 2 4 2s4-1 4-2V5"/><ellipse cx="17" cy="5" rx="4" ry="2"/><circle cx="13.5" cy="17.5" r="3.5"/>',
+  alignmentSettings: `<path d="M4 19V7h-2l3.8-5 3.8 5h-2v9h4.1v3z" fill="currentColor" stroke="none"/>${gear}`,
+  rotarySettings: `<path d="M3 12c0-4 2.1-6.3 6-7m-3-2 3 2-2 3"/><path d="M18 11a6.8 6.8 0 1 0-8.2 8.3M11 7v11M6 13h12"/>${gear}`,
+  clearanceSettings: `<path d="M3 8h12v12H3zM3 8l5-5h12l-5 5m5-5v9m-12-9v12l-5 5m5-5h3" stroke-dasharray="1 2"/>${gear}`,
+  reportSettings: `<path d="M6 5H3v16h10m6-10V5h-3M6 3h10v4H6zM6 17h6"/><path d="M11 9v3h3a3 3 0 1 1-3-3Z"/>${gear}`,
+  featureEditor: '<path d="m6 4 3.5 8L4 15l-2-1L6 4Zm5 5V5m8 0v6.5"/><ellipse cx="15" cy="5" rx="4" ry="2"/><path d="M12 18.8a3.9 3.9 0 1 1 4-5.6m-1.5 7.3L20.8 14l1.5 1.5-6.4 6.4-2 .5z"/>',
+  strategySettings: '<path d="M3.5 8.7C1 8.5 1 5 3.8 4.8a3.1 3.1 0 0 1 5.7 0c2.7 0 3 3.4.2 4v3.4H3.5zm.3 1.6h5.7m3.6 2.7V7m7.7 0v6.5m-6.3-1.3a4.2 4.2 0 1 0 4.2 6.7"/><ellipse cx="17" cy="7" rx="3.8" ry="2"/><circle cx="17" cy="17.5" r="4"/>',
+  temperatureSettings: `<path d="M10 13.2V5a2 2 0 1 0-4 0v8.2a4.5 4.5 0 1 0 4 0Z"/><path d="M8 9v7"/><circle cx="8" cy="17.2" r="1.7" fill="currentColor"/><g transform="translate(0 -10)">${gear}</g>`,
   machineSettings: `<path d="M3 4h13v10H3zM1.5 14h16l-2 3H3.5zM7 11V7h5m-2 0v3"/><g transform="translate(9 8) scale(.63)">${wrench}</g>`,
   stylusSettings: `<path d="M7 3v13m0-9h6m-6 5-3 4"/><circle cx="14" cy="7" r="1.8" fill="#bd4054" stroke="#bd4054"/><circle cx="7" cy="18" r="1.8" fill="#bd4054" stroke="#bd4054"/><g transform="translate(9 8) scale(.63)">${wrench}</g>`,
 };

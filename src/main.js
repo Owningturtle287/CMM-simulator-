@@ -10,6 +10,7 @@ import { setupMobileMode } from './mobile-mode.js';
 import { setupWorkstation } from './workstation.js';
 import { setupQualification } from './qualification.js';
 import { formatInches } from './calibration.js';
+import { createMachineAudio } from './machine-audio.js';
 
 document.querySelector('#app').innerHTML = layout();
 const $ = selector => document.querySelector(selector);
@@ -52,7 +53,10 @@ let scene;
 let openingWorkstation = false;
 const workstation = setupWorkstation(machine, () => scene?.closeWorkstation(), releaseInputs);
 const qualification = setupQualification(machine, openStylusPicker,
-  () => $('#inspection-workstation').close(), releaseInputs);
+  focusProbe => {
+    $('#inspection-workstation').close();
+    if (focusProbe) setView('probe');
+  }, releaseInputs);
 function openWorkstation() {
   if (openingWorkstation) return;
   releaseInputs();
@@ -93,6 +97,8 @@ const specials = {
   Tab: 'tab', ' ': 'space', '.': '.', '-': '-',
 };
 let audio;
+let machineAudio;
+let lastRackLatch;
 
 function tone(frequency, contact = false) {
   if (!controller.beep || audio?.state !== 'running') return;
@@ -116,11 +122,15 @@ function enableAudio() {
   if (!AudioEngine) return;
   try {
     audio ??= new AudioEngine();
-    if (audio.state === 'suspended') audio.resume().catch(() => {});
+    if (!machineAudio) machineAudio = createMachineAudio(audio);
+    if (audio.state !== 'running') audio.resume().catch(() => {});
   } catch {
     // Motion and indicators remain available if audio is blocked.
   }
 }
+document.addEventListener('pointerdown', event => {
+  if (event.pointerType === 'mouse') enableAudio();
+}, { passive: true });
 document.addEventListener('pointerup', enableAudio, { passive: true });
 document.addEventListener('keydown', enableAudio);
 
@@ -317,7 +327,10 @@ document.addEventListener('keyup', event => {
 window.addEventListener('blur', releaseInputs);
 document.addEventListener('visibilitychange', () => {
   lastFrame = performance.now();
-  if (document.hidden) releaseInputs();
+  if (document.hidden) {
+    releaseInputs();
+    machineAudio?.motion({ x: 0, y: 0, z: 0 }, 0);
+  }
 });
 
 function readInput() {
@@ -469,7 +482,12 @@ function frame(now) {
     machine.update(seconds / steps, input);
     if (machine.touching && !previousTouch) tone(2700, true);
     previousTouch = machine.touching;
+    if (lastRackLatch !== machine.rackLatch) {
+      lastRackLatch = machine.rackLatch;
+      if (!document.hidden && lastRackLatch) machineAudio?.latch(lastRackLatch.releasing);
+    }
   }
+  if (!document.hidden) machineAudio?.motion(machine.velocity, machine.rackSlideSpeed);
   scene?.render(machine, now);
   if (now - lastUI > 45) { updateUI(); lastUI = now; }
   window.requestAnimationFrame(frame);

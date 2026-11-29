@@ -75,6 +75,7 @@ export class Machine {
   plan = null;
   dock = null;
   fault = '';
+  rackLatch = null;
   calibration = null;
   sphereNumber = 1;
   sphereRecords = {};
@@ -96,6 +97,10 @@ export class Machine {
     return { ...this.position, z: this.position.z + this.tipOffset };
   }
 
+
+  get rackSlideSpeed() {
+    return this.plan?.steps[this.plan.index]?.rackSlide ? Math.abs(this.velocity.y) : 0;
+  }
 
   get adapterTransfer() {
     const step = this.plan?.steps[this.plan.index];
@@ -389,7 +394,7 @@ export class Machine {
     }
     steps.push(
       { goal: { y: rack.approach }, label: loaded ? 'Sliding adapter out of socket' : 'Withdrawing the empty receiver',
-        rate: 130, action: () => { this.dock = null; } },
+        rate: 130, rackSlide: true, action: () => { this.dock = null; } },
       { goal: { z: rack.safe }, label: 'Returning to clearance height', rate: 202 },
     );
     return steps;
@@ -400,9 +405,13 @@ export class Machine {
       { goal: { x: port.x, y: rack.approach }, label: `Approaching holder ${port.id}` },
       { goal: { z: rackSlide }, label: `Aligning with slot ${port.id}`, rate: 180,
         action: () => { this.dock = port.id; } },
-      { goal: { y: rack.y }, label: `Sliding into holder ${port.id}`, rate: 115 },
+      { goal: { y: rack.y }, label: `Sliding into holder ${port.id}`, rate: 115, rackSlide: true },
       { goal: {}, label: storing ? `Releasing adapter at holder ${port.id}` : `Coupling adapter at holder ${port.id}`,
-        dwell: 0.46, adapter: { id: port.id, releasing: storing }, action: () => { this.loaded = storing ? null : port.id; this.mountedStylus = 1; } },
+        dwell: 0.46, adapter: { id: port.id, releasing: storing }, action: () => {
+          this.loaded = storing ? null : port.id;
+          this.mountedStylus = 1;
+          this.rackLatch = { releasing: storing };
+        } },
     ];
   }
 

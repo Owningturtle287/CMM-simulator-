@@ -62,12 +62,18 @@ test('tool change stores the first tool and docks the requested tool before retr
   run(m, () => m.message === 'Sliding into holder 1' && m.position.y > rack.approach + 40);
   assert.equal(m.position.z, rackSlide);
   assert.equal(m.loaded, 1);
+  run(m, () => m.message === 'Sliding into holder 1' && m.position.y > rack.approach + 50);
+  assert.ok(m.rackSlideSpeed > 0);
+  assert.equal(m.rackLatch, null);
   run(m, () => m.message === 'Releasing adapter at holder 1');
+  assert.equal(m.rackSlideSpeed, 0);
   assert.equal(m.loaded, 1);
   assert.equal(m.position.y, rack.y);
   assert.equal(m.position.z, rackSlide);
   assert.equal(rackCoverOpening(m.position.y), 1);
   run(m, () => m.loaded === null);
+  const released = m.rackLatch;
+  assert.deepEqual(released, { releasing: true });
   assert.equal(m.dock, 1);
   assert.equal(m.position.y, rack.y);
   assert.equal(m.position.z, rackSlide);
@@ -78,6 +84,8 @@ test('tool change stores the first tool and docks the requested tool before retr
   assert.equal(m.loaded, null);
   assert.equal(m.position.z, rackSlide);
   run(m, () => m.loaded === 6);
+  assert.notEqual(m.rackLatch, released);
+  assert.deepEqual(m.rackLatch, { releasing: false });
   assert.equal(m.dock, 6);
   run(m, () => m.position.y < rack.y - 30);
   assert.equal(m.position.z, rackSlide);

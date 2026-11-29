@@ -146,9 +146,9 @@ export function setupQualification(machine, changeSystem, leaveWorkstation, rele
     dialog.close();
   }
 
-  function watch() {
+  function watch(focusProbe = false) {
     close();
-    leaveWorkstation();
+    leaveWorkstation(focusProbe);
   }
 
   const wizard = document.querySelector('#qualification-steps');
@@ -221,13 +221,13 @@ export function setupQualification(machine, changeSystem, leaveWorkstation, rele
       }
       wizard.close();
       feedback = '';
-      if (qualificationModes[draft.mode].manual) watch();
+      watch(true);
       update();
     }
   });
 
   elements['change-system'].addEventListener('click', changeSystem);
-  elements.watch.addEventListener('click', watch);
+  elements.watch.addEventListener('click', () => watch());
   elements.cnc.addEventListener('click', () => {
     const previous = machine.stylusQualification(Number(elements.tip.value));
     const method = previous?.dynamic ? 'dynamic-repeat' : previous?.mode === 'tensor' || previous?.mode === 'tensor-repeat' ? 'tensor-repeat' : 'geometry-repeat';
