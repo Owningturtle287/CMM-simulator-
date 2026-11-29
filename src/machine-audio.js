@@ -24,7 +24,7 @@ export function createMachineAudio(context) {
     return { frequency: oscillator.frequency, level: output.gain };
   }
 
-  // Use one seamless-length buffer for the movable air, contact noise, and short latch transients.
+  // Share the noise source across the filtered airflow, holder slide, and latch transients.
   const noise = context.createBuffer(1, context.sampleRate * 3, context.sampleRate);
   const samples = noise.getChannelData(0);
   let low = 0;
@@ -43,9 +43,10 @@ export function createMachineAudio(context) {
     return filter;
   }
 
-  function noiseLoop(type, frequency, q, offset) {
+  function noiseLoop(frequency, q, offset, cutoff) {
     const output = gain(0);
-    const filter = band(type, frequency, q, output);
+    const destination = cutoff ? band('lowpass', cutoff, 0, output) : output;
+    const filter = band('bandpass', frequency, q, destination);
     const source = context.createBufferSource();
     source.buffer = noise;
     source.loop = true;
@@ -56,8 +57,8 @@ export function createMachineAudio(context) {
 
   const x = motor(76);
   const y = motor(54);
-  const air = noiseLoop('bandpass', 1200, 0.65, 0);
-  const slide = noiseLoop('bandpass', 660, 0.95, 1.4);
+  const air = noiseLoop(630, 1.15, 0, 1050);
+  const slide = noiseLoop(660, 0.95, 1.4);
   const targets = new Map();
 
   function ease(param, value, response = 0.035) {
@@ -76,8 +77,8 @@ export function createMachineAudio(context) {
       ease(y.frequency, 54 + ySpeed * 97);
       ease(x.level, 0.059 * Math.sqrt(xSpeed));
       ease(y.level, 0.075 * Math.sqrt(ySpeed) * (1 - 0.54 * slideSpeed));
-      ease(air.frequency, (velocity.z < 0 ? 1080 : 1530) + airSpeed * 360, 0.06);
-      ease(air.level, 0.26 * Math.sqrt(airSpeed), 0.05);
+      if (airSpeed) ease(air.frequency, (velocity.z < 0 ? 560 : 665) + airSpeed * 80, 0.12);
+      ease(air.level, 0.09 * airSpeed ** 0.72, airSpeed ? 0.11 : 0.17);
       ease(slide.frequency, 535 + slideSpeed * 455, 0.02);
       ease(slide.level, 0.30 * Math.sqrt(slideSpeed), 0.02);
     },

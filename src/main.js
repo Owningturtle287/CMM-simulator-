@@ -96,6 +96,9 @@ const specials = {
   Enter: 'return', Escape: 'esc', Delete: 'delete', Backspace: 'delete', Insert: 'insert',
   Tab: 'tab', ' ': 'space', '.': '.', '-': '-',
 };
+const AudioEngine = window.AudioContext || window.webkitAudioContext;
+const soundButton = $('#enable-machine-audio');
+soundButton.hidden = !AudioEngine;
 let audio;
 let machineAudio;
 let lastRackLatch;
@@ -117,22 +120,32 @@ function tone(frequency, contact = false) {
   oscillator.stop(at + duration);
 }
 
-function enableAudio() {
-  const AudioEngine = window.AudioContext || window.webkitAudioContext;
-  if (!AudioEngine) return;
-  try {
-    audio ??= new AudioEngine();
-    if (!machineAudio) machineAudio = createMachineAudio(audio);
-    if (audio.state !== 'running') audio.resume().catch(() => {});
-  } catch {
-    // Motion and indicators remain available if audio is blocked.
+function syncAudio() {
+  if (audio.state === 'running') {
+    machineAudio ??= createMachineAudio(audio);
+    soundButton.hidden = true;
+  } else {
+    soundButton.hidden = false;
   }
 }
-document.addEventListener('pointerdown', event => {
-  if (event.pointerType === 'mouse') enableAudio();
-}, { passive: true });
-document.addEventListener('pointerup', enableAudio, { passive: true });
-document.addEventListener('keydown', enableAudio);
+
+function enableAudio(event) {
+  if (!AudioEngine || !event.isTrusted) return;
+  try {
+    if (!audio) {
+      audio = new AudioEngine();
+      audio.addEventListener('statechange', syncAudio);
+    }
+    if (audio.state === 'running') syncAudio();
+    else audio.resume().then(syncAudio).catch(() => {});
+  } catch {
+    // The machine remains usable when the browser blocks sound.
+  }
+}
+
+for (const event of ['pointerdown', 'pointerup', 'touchend', 'click', 'keydown']) {
+  document.addEventListener(event, enableAudio, { capture: true, passive: true });
+}
 
 function command(key) {
   if (['estop', 'drives', 'side', 'esc', 'lock-toggle'].includes(key)) releaseInputs();

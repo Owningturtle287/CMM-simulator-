@@ -133,6 +133,7 @@ export function layout() {
             </svg>
             <div class="stage-hint"><span class="mouse-hint">Scroll to zoom · Double-click to focus</span><span class="touch-hint">Pinch to zoom · Double-tap to focus</span></div>
             <div class="stage-actions">
+              <button class="stage-audio" id="enable-machine-audio" type="button" hidden>${icon('speaker')}<span>Enable sound</span></button>
               <button class="icon-button stage-pc" type="button" data-workstation aria-label="Open inspection workstation" title="Open inspection workstation">PC</button>
               <button class="icon-button reset" data-reset aria-label="Reset camera" title="Reset camera">${icon('reset')}</button>
             </div>

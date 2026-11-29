@@ -20,6 +20,7 @@ const paths = {
   stylus: '<path d="M12 3v16m-6-6h12m-6 2-3 3"/><circle cx="6" cy="13" r="1"/><circle cx="18" cy="13" r="1"/><circle cx="12" cy="19" r="1"/><circle cx="9" cy="18" r="1"/>',
   point: '<path d="M10 3h4v9h-4zM12 12v4m-6 3h12"/>',
   sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v4m0 12v4M2 12h4m12 0h4M5 5l3 3m8 8 3 3M19 5l-3 3m-8 8-3 3"/>',
+  speaker: '<path d="M3 9h4l5-4v14l-5-4H3zM15 9a4 4 0 0 1 0 6m2.8-8a7 7 0 0 1 0 10"/>',
   knob: '<path d="m2 15 3-7 3 11 4-14 4 13 3-10 3 7"/>',
   stop: '<path d="m7 4-3 3v10l3 3h10l3-3V7l-3-3z"/><path d="M12 7v6m0 3h.01"/>',
   target: '<circle cx="12" cy="12" r="7"/><path d="M12 2v4m0 12v4M2 12h4m12 0h4"/>',
