@@ -83,7 +83,7 @@ test('clearance teaching records all positive faces first and resolves both corn
   assert.equal(savedBox({ ...box, planes: { ...box.planes, '+Z': -43 } }), null);
 });
 
-test('CAD clearance encloses the stock and governs both the inspection and selected face test', () => {
+test('CAD clearance supplies defaults and governs both the inspection and selected face test', () => {
   const machine = new Machine();
   machine.speed = 100;
   assert.ok(machine.installPart(scenePart()));
@@ -93,20 +93,21 @@ test('CAD clearance encloses the stock and governs both the inspection and selec
   const clearanceBox = cadClearanceBox(machine.part, 'base', frame, 17);
   assert.equal(clearanceBox.planes['-Z'], 0);
   assert.equal(clearanceBox.planes['+Z'], origin.z + 17);
-  assert.equal(clearanceIssue(clearanceBox, frame, machine.part), '');
-  assert.match(clearanceIssue({ ...clearanceBox, planes: { ...clearanceBox.planes, '+X': 5 } }, frame, machine.part), /Set \+X to .*clear the workpiece/);
+  assert.equal(clearanceIssue(clearanceBox, frame), '');
+  assert.equal(clearanceIssue({ ...clearanceBox, planes: { ...clearanceBox.planes, '+X': 5 } }, frame), '');
   const ready = savedPlan({ ...plan, clearanceBox });
-  near(planClearance(ready, machine).height, origin.z + 17);
+  near(Math.max(...planClearance(ready, machine).corners.map(point => point.z)), origin.z + 17);
   const run = runInspection(machine, ready);
   assert.ok(run);
   runMachine(machine);
   assert.equal(run.state, 'complete');
   near(machine.tipPosition.z, origin.z + 17);
-  assert.equal(testClearancePlane(machine, clearanceBox, frame, '-Z'), false);
-  assert.match(machine.message, /Jog outside/);
   assert.equal(testClearancePlane(machine, clearanceBox, frame, '+X'), true);
   runMachine(machine);
   verifyPoint(alignedPoint(machine.tipPosition, frame), { x: clearanceBox.planes['+X'], y: 0, z: origin.z + 17 });
+  assert.equal(testClearancePlane(machine, clearanceBox, frame, '-Z'), true);
+  runMachine(machine);
+  verifyPoint(alignedPoint(machine.tipPosition, frame), { x: clearanceBox.planes['+X'], y: 0, z: 0 });
 });
 
 test('a clearance draft previews from part bounds and preserves typed faces until it is complete', () => {
@@ -158,7 +159,7 @@ test('opposite machine corners assign clearance faces by axis value in a reverse
     assert.ok(finished.planes['+' + axis] > 0);
   }
   verifyPoint(preview.corners[7], { x: second.x, y: second.y, z: first.z });
-  assert.equal(clearanceIssue(finished, frame, part), '');
+  assert.equal(clearanceIssue(finished, frame), '');
   assert.deepEqual(boxCorners(savedBox(finished), frame), preview.corners);
 });
 
@@ -188,4 +189,51 @@ test('a saved alignment is available for inspection before placement and remains
   restored.alignment.measured = nominal;
   assert.deepEqual(workspaceFrame(restored, null), nominal);
   assert.equal(planFrame(restored, null), null);
+});
+
+test('clearance Z limits can cut through the workpiece without blocking a valid inspection', () => {
+  const machine = new Machine();
+  assert.ok(machine.installPart(scenePart()));
+  machine.speed = 100;
+  machine.position = { x: 450, y: 655, z: 40 };
+  const clearanceBox = { alignment: 'machine', planes: { '-X': 440, '+X': 460, '-Y': 645, '+Y': 665, '-Z': 37, '+Z': 40 } };
+  const plan = savedPlan({ ...defaultPlan(), alignment: { ...defaultAlignment(), preset: true },
+    features: { point: true }, clearanceBox });
+  const run = runInspection(machine, plan);
+  assert.ok(run, machine.message);
+  for (let i = 0; i < 800 && machine.plan; i++) {
+    machine.update(.05, {});
+    assert.ok(machine.position.z >= 37 - 1e-8 && machine.position.z <= 40 + 1e-8);
+  }
+  assert.equal(run.state, 'complete');
+  assert.equal(run.samples.length, 1);
+  assert.equal(machine.position.z, 40);
+  plan.clearanceBox.planes['-Z'] = 40.5;
+  plan.clearanceBox.planes['+Z'] = 41;
+  assert.equal(clearanceIssue(plan.clearanceBox, null), '');
+  assert.match(inspectionBlocker(machine, plan), /Sample 1 needs room/);
+});
+
+test('travel along a tilted clearance box uses local faces throughout the inspection', () => {
+  const machine = new Machine();
+  assert.ok(machine.installPart(scenePart()));
+  machine.speed = 100;
+  machine.position = { x: origin.x, y: origin.y, z: 58 };
+  const tilt = .22, c = Math.cos(tilt), s = Math.sin(tilt);
+  const frame = { x: origin.x, y: origin.y, z: 0, basis: [{ x: c, y: 0, z: -s },
+    { x: 0, y: 1, z: 0 }, { x: s, y: 0, z: c }] };
+  const planes = { '-X': -80, '+X': 80, '-Y': -80, '+Y': 80, '-Z': 19, '+Z': 65 };
+  const plan = savedPlan({ ...defaultPlan(), alignment: { ...defaultAlignment(), manual: true, measured: frame },
+    features: { point: true, plane: true }, clearanceBox: { alignment: 'base', planes } });
+  const run = runInspection(machine, plan);
+  assert.ok(run, machine.message);
+  for (let i = 0; i < 1200 && machine.plan; i++) {
+    machine.update(.05, {});
+    const local = alignedPoint(machine.tipPosition, frame);
+    for (const [axis, value] of Object.entries(local)) {
+      assert.ok(value >= planes['-' + axis.toUpperCase()] - 1e-7 && value <= planes['+' + axis.toUpperCase()] + 1e-7);
+    }
+  }
+  assert.equal(run.state, 'complete', machine.message);
+  assert.equal(run.samples.length, 5);
 });

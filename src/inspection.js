@@ -1,7 +1,7 @@
 import { probingRate } from './machine.js';
 import { formatInches } from './calibration.js';
 import { alignedPoint, defaultAlignment, planFrame, savedAlignment } from './alignment.js';
-import { clearanceLimits, planClearance, savedBox } from './clearance-box.js';
+import { clearanceLimits, clearanceSpan, planClearance, savedBox } from './clearance-box.js';
 import { savedDatums, stockTargets } from './datum-features.js';
 import { restoreMeasuredFeatures } from './measured-features.js';
 import { restoreCharacteristics } from './characteristics.js';
@@ -53,8 +53,9 @@ export function inspectionBlocker(machine, plan) {
   if (machine.fault) return 'Clear the machine obstruction before measuring.';
   if (!machine.loaded) return 'Mount a stylus system first.';
   if (machine.speed === 0) return 'Increase the speed override above 0%.';
-  if (!inspectionTargets(plan.features, machine.part).length) return 'Select a measurable top point or use a part with a flat top for the plane.';
-  return '';
+  const targets = inspectionTargets(plan.features, machine.part);
+  if (!targets.length) return 'Select a measurable top point or use a part with a flat top for the plane.';
+  return inspectionTravel(targets, clearance, machine).issue ?? '';
 }
 
 export function inspectionTargets(features, part) {
@@ -65,6 +66,29 @@ export function inspectionTargets(features, part) {
     ...(features.point && point ? [{ ...point, feature: 'Point' }] : []),
     ...(features.plane ? plane.map(target => ({ ...target, feature: 'Plane' })) : []),
   ];
+}
+
+function inspectionTravel(targets, clearance, machine) {
+  const { tipOffset, triggerDeflection } = machine;
+  const positions = [];
+  for (const [i, target] of targets.entries()) {
+    let upper = clearance.height + tipOffset;
+    let lower = target.z - triggerDeflection - .2;
+    if (clearance.box) {
+      const span = clearanceSpan(clearance.box, clearance.frame, target, tipOffset);
+      if (!span || target.z >= span.max - 1e-6 || target.z - triggerDeflection < span.min - 1e-6) {
+        return { issue: `Sample ${i + 1} needs room to approach and probe inside the clearance box.` };
+      }
+      upper = span.max;
+      lower = Math.max(lower, span.min);
+    }
+    positions.push({
+      clearance: upper - tipOffset,
+      approach: (clearance.box ? Math.min(target.z + 3, upper) : target.z + 3) - tipOffset,
+      probe: lower - tipOffset,
+    });
+  }
+  return { positions };
 }
 
 export function runInspection(machine, plan) {
@@ -79,25 +103,30 @@ export function runInspection(machine, plan) {
   const zero = plan.alignment.zero;
   const nominalHeight = alignedPoint({ x, y, z: top }, frame, zero).z;
   const run = { state: 'running', name: plan.name, count: targets.length, samples: [], targets, nominalHeight, checks: { ...plan.checks } };
-  const { height: clearance } = planClearance(plan, machine);
-  const forceTravel = machine.triggerDeflection + .2;
-  const steps = machine.clearanceSteps();
-  steps.push(
-    { goal: { x: targets[0].x, y: targets[0].y }, label: 'Moving over the part' },
-    { goal: { z: clearance }, label: 'Setting inspection clearance' },
-  );
-  for (const [index, target] of targets.entries()) {
-    const { feature, x:tx, y:ty, z:tz } = target;
-    const xy = { x:tx, y:ty };
+  const clearance = planClearance(plan, machine);
+  const { positions } = inspectionTravel(targets, clearance, machine);
+  const steps = clearance.box
+    ? (machine.dock ? machine.socketExitSteps(true) : [])
+    : machine.clearanceSteps();
+  if (!clearance.box) {
     steps.push(
-      { goal: xy, label: `Positioning for sample ${index + 1}` },
-      { goal: { z: tz - machine.tipOffset + 3 }, label: `Approaching sample ${index + 1}` },
-      { goal: { z: tz - machine.tipOffset - forceTravel }, label: `Probing sample ${index + 1}`, rate: probingRate, partProbe: true, dwell: .2,
+      { goal: { x: targets[0].x, y: targets[0].y }, label: 'Moving over the part' },
+      { goal: { z: clearance.height }, label: 'Setting inspection clearance' },
+    );
+  }
+  for (const [index, target] of targets.entries()) {
+    const xy = { x: target.x, y: target.y };
+    const position = positions[index];
+    steps.push(
+      { goal: clearance.box ? { ...xy, z: position.clearance } : xy,
+        label: clearance.box && index === 0 ? 'Entering the clearance box' : `Positioning for sample ${index + 1}` },
+      { goal: { z: position.approach }, label: `Approaching sample ${index + 1}` },
+      { goal: { z: position.probe }, label: `Probing sample ${index + 1}`, rate: probingRate, partProbe: true, dwell: .2,
         action: () => {
           const point = machine.saveSurfacePoint('Inspection');
-          run.samples.push({ ...alignedPoint(point, frame, zero), feature });
+          run.samples.push({ ...alignedPoint(point, frame, zero), feature: target.feature });
         } },
-      { goal: { z: clearance }, label: 'Retracting to clearance' },
+      { goal: { z: position.clearance }, label: 'Retracting to clearance' },
     );
   }
   steps.at(-1).action = () => { run.state = 'complete'; };

@@ -41,11 +41,11 @@ test('each axis obeys the jog lock, override, inactivity and soft limits', () =>
 test('front jogging reaches the revised datum and rear jogging still treats the rack as an obstruction', () => {
   const m = new Machine();
   m.speed = 100;
-  for (let i = 0; i < 100; i++) m.update(0.05, { y: -1 });
+  for (let i = 0; i < 200; i++) m.update(0.05, { y: -1 });
   assert.equal(m.position.y, 0);
   assert.equal(worldPosition(m.position)[2], 0.84);
 
-  for (let i = 0; i < 150; i++) m.update(0.05, { y: 1 });
+  for (let i = 0; i < 300; i++) m.update(0.05, { y: 1 });
   assert.equal(m.position.y, axisTravel.y);
   assert.equal(worldPosition(m.position)[2], -0.62);
   for (let i = 0; i < 60; i++) m.update(0.05, { z: -1 });
@@ -145,7 +145,7 @@ test('workpiece touch records one surface point as force builds and the ruby sta
   assert.ok(machine.installPart(placePart(newPart(), 450, 655)));
   const received = [];
   machine.onSurfacePoint = (point) => received.push(point);
-  for (let i = 0; i < 100 && !machine.workContact; i++) machine.update(.05, { z: -1 });
+  for (let i = 0; i < 200 && !machine.workContact; i++) machine.update(.05, { z: -1 });
   assert.equal(machine.sensingForce, 0);
   assert.equal(machine.points.length, 0);
   assert.ok(Math.abs(machine.tipPosition.z - 38) < 1e-7);
@@ -188,7 +188,7 @@ test('opposite bore walls and a cylinder OD can be probed laterally within tesse
   machine.update(.05, { x: -1 });
   assert.deepEqual(machine.position, halted);
   machine.slow = true;
-  for (let i = 0; i < 75 && machine.points.length < 2; i++) machine.update(.05, { x: -1 });
+  for (let i = 0; i < 150 && machine.points.length < 2; i++) machine.update(.05, { x: -1 });
   assert.equal(machine.fault, '');
   assert.equal(machine.points.length, 2);
   assert.ok(Math.abs(machine.points[0].x - machine.points[1].x + 16) < .005);
@@ -257,7 +257,7 @@ test('master calibration swaps the tool, samples eight per ring and scans the eq
   assert.deepEqual(scans.map(step => [step.rate, step.circle.angle]), [[5, 2 * Math.PI], [5, Math.PI], [10, 2 * Math.PI], [10, Math.PI]]);
   const radius = referenceSphere.radius + masterStylus.diameter / 2;
   let maxLateralHeight = 0;
-  for (let i = 0; i < 4000 && m.plan; i++) {
+  for (let i = 0; i < 8000 && m.plan; i++) {
     const step = m.plan.steps[m.plan.index];
     m.update(0.05, still);
     if (!step.circle) continue;
@@ -301,7 +301,7 @@ test('calibration cancelled on the equator preserves the mounted master and can 
 });
 
 function finishMaster(machine) {
-  for (let i = 0; i < 4000 && machine.plan; i++) machine.update(.05, still);
+  for (let i = 0; i < 8000 && machine.plan; i++) machine.update(.05, still);
   assert.equal(machine.plan, null);
 }
 
@@ -325,4 +325,16 @@ test('console separates host keys, MAN probe clamps and travel direction locks',
   c.press('f12');
   run(m, () => !m.plan);
   assert.deepEqual(m.position, { x: 0, y: 0, z: 800 });
+});
+
+test('manual and programmed travel use the reduced speed range', () => {
+  const machine = new Machine();
+  machine.speed = 100;
+  machine.update(.1, { x: 1 });
+  assert.ok(Math.abs(machine.velocity.x - 110) < 1e-8);
+  machine.update(.1, { z: -.45 });
+  assert.ok(Math.abs(machine.velocity.z + 4) < 1e-8);
+  assert.ok(machine.startPlan([{ goal: { x: 680 }, label: 'Test feed', rate: 60 }], 'Done'));
+  machine.update(.1, still);
+  assert.ok(Math.abs(machine.velocity.x - 30) < 1e-8);
 });

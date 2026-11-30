@@ -1,6 +1,6 @@
 import { alignedPoint } from './alignment.js';
 import { formatInches, millimetersPerInch } from './calibration.js';
-import { boxFrame, cadClearanceBox, clearanceIssue, clearanceOrder, orderClearanceFaces, planClearance, previewClearanceBox, reversedClearanceAxes, savedBox, teachPlane, testClearancePlane } from './clearance-box.js';
+import { boxFrame, cadClearanceBox, clearanceIssue, clearanceOrder, orderClearanceFaces, previewClearanceBox, reversedClearanceAxes, savedBox, teachPlane, testClearancePlane } from './clearance-box.js';
 import { icon } from './icons.js';
 
 export function clearanceLayout() {
@@ -57,8 +57,7 @@ export function setupClearance(machine, apply, viewMachine, returnToWorkstation,
   const inputs = Object.fromEntries(Array.from(dialog.querySelectorAll('[data-cp-face]'), (input) => [input.dataset.cpFace, input]));
   let plan, draft, session, pendingReview;
   const frame = () => boxFrame(plan, machine.part, draft.alignment);
-  const problem = () => clearanceIssue(draft, frame(), machine.part) ||
-    planClearance({ ...plan, clearanceBox: draft }, machine).issue;
+  const problem = () => clearanceIssue(draft, frame());
   const write = (node, text) => { if (node.textContent !== text) node.textContent = text; };
   const blank = (alignment) => ({ alignment, planes: {} });
   const captureError = get('capture-error');
@@ -85,7 +84,7 @@ export function setupClearance(machine, apply, viewMachine, returnToWorkstation,
       input.value = Number.isFinite(draft.planes[key]) ? formatInches(draft.planes[key]) : '';
     }
     get('status').removeAttribute('data-invalid');
-    write(get('status'), note || problem() || 'The box encloses the workpiece.');
+    write(get('status'), note || problem() || 'Six clearance faces set.');
     refreshPreview();
   }
 
@@ -94,7 +93,7 @@ export function setupClearance(machine, apply, viewMachine, returnToWorkstation,
     input.addEventListener('input', () => {
       draft.planes[key] = input.valueAsNumber * millimetersPerInch;
       get('status').removeAttribute('data-invalid');
-      write(get('status'), problem() || 'The box encloses the workpiece.');
+      write(get('status'), problem() || 'Six clearance faces set.');
       refreshPreview();
     });
   }

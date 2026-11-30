@@ -2,11 +2,13 @@ import { fitSphere, pressureLimits, qualificationDirections, qualificationModes,
 
 export const axes = ['x', 'y', 'z'];
 export const travel = { x: 900, y: 1200, z: 800 };
-export const maxRate = 220;
-export const probingRate = 8;
+const speedScale = .5;
+export const maxRate = 220 * speedScale;
+export const probingRate = 8; // Nominal feed. The motion controller scales all programmed rates.
+const jogProbingRate = probingRate * speedScale;
 export const slowOverride = 5;
 const contactStiffness = 750; // mN/mm in the simulated sensor.
-const contactFeed = 2.5; // mm/s once the stylus meets a surface.
+const contactFeed = 2.5 * speedScale; // mm/s once the stylus meets a surface.
 const overloadForce = 1200; // mN, simulated overload threshold.
 const maxDeflection = 2; // mm, VAST XT gold travel.
 export const frame = { originX: 450, originY: 840, ramLead: 132 };
@@ -16,7 +18,7 @@ export const vastXT = { width: 91, depth: 91, height: 100, plateDiameter: 70 };
 export const stylusLength = 92;
 export const rackSeat = rack.plate - stylusLength;
 export const rackSlide = rackSeat + rack.latchGap;
-const acceleration = 830;
+const acceleration = 830 * speedScale;
 const magnetMotion = 0.14;
 const rackCoverStart = rack.y - 117;
 const masterMount = 38.5;
@@ -521,7 +523,7 @@ export class Machine {
   advancePlan(seconds) {
     const { steps, index } = this.plan;
     const step = steps[index];
-    const rate = Math.min(maxRate * this.effectiveSpeed / 100, step.rate ?? maxRate);
+    const rate = Math.min(maxRate * this.effectiveSpeed / 100, (step.rate ?? Infinity) * speedScale);
     if (rate === 0) {
       step.velocity = 0;
       return;
@@ -590,8 +592,8 @@ export class Machine {
       const value = direction[axis];
       const magnitude = Math.abs(value);
       if (magnitude <= 0.09) continue;
-      const rate = magnitude < 0.37 ? probingRate * (magnitude - 0.09) / 0.28 :
-          magnitude <= 0.58 ? probingRate : probingRate + (maxRate - probingRate) * (magnitude - 0.58) / 0.42;
+      const rate = magnitude < 0.37 ? jogProbingRate * (magnitude - 0.09) / 0.28 :
+          magnitude <= 0.58 ? jogProbingRate : jogProbingRate + (maxRate - jogProbingRate) * (magnitude - 0.58) / 0.42;
       this.probing ||= Math.min(rate, cap) <= maxRate * slowOverride / 100 && cap > 0;
       const minimum = axis === 'z' ? Math.max(0, -this.tipOffset) : 0;
       next[axis] = clamp(next[axis] + Math.sign(value) * Math.min(rate, cap) * seconds, minimum, axisTravel[axis]);

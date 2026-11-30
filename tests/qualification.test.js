@@ -5,7 +5,7 @@ import { formatInches, formatMeasurement, millimetersPerInch, qualificationDirec
 
 const standard = { mode: 'tensor', tip: 1, pressure: 200, dynamics: 100 };
 function finish(machine) {
-  for (let i = 0; i < 6000 && machine.plan; i++) machine.update(.05, {});
+  for (let i = 0; i < 12000 && machine.plan; i++) machine.update(.05, {});
   assert.equal(machine.plan, null);
 }
 
