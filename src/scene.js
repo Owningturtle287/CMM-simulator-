@@ -1,3 +1,4 @@
+import { clearanceOutline } from './clearance-outline.js';
 import { disposePart } from './part-model.js';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
@@ -781,6 +782,8 @@ export function createScene(container, onWorkstation, onPartWorkshop) {
   if (webGL) batchOpaque(adapter);
   const { fixed: rackFrame, stations } = buildRack(scene, m, adapter);
   const artifact = group(scene);
+  const clearance = clearanceOutline();
+  scene.add(clearance.group);
   const reference = buildReferenceSphere(scene, m, mark);
   const active = ports.map(port => {
     const tool = group(moving.stylus, 0, stylusLength / 1000, 0);
@@ -992,6 +995,7 @@ export function createScene(container, onWorkstation, onPartWorkshop) {
   resize();
 
   let x, y, z, lastLoaded, lastHeld, lastArtifact, lastDock, lastOpening;
+  let lastClearance;
   let lastTransfer, lastOffset, lastSphereNumber = referenceSphere.number;
   const puckOffset = new THREE.Vector3();
   let shadowPending = true, nextShadow = 0;
@@ -1054,6 +1058,11 @@ export function createScene(container, onWorkstation, onPartWorkshop) {
       if (puckOffset.x !== offset[0] || puckOffset.y !== offset[1] || puckOffset.z !== offset[2]) {
         puckOffset.set(...offset);
         moving.stylus.position.copy(puckOffset);
+        dirty = true;
+      }
+      if (lastClearance !== machine.clearancePreview) {
+        lastClearance = machine.clearancePreview;
+        clearance.update(lastClearance, worldPosition, .001);
         dirty = true;
       }
       if (lastArtifact !== part) {

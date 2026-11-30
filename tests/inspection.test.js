@@ -7,7 +7,7 @@ import { alignedPoint, alignmentFrame, defaultAlignment, manualAlignmentFromPoin
 
 const workpiece = {x:450,y:655,top:82};
 const fixture = () => placePart({name:'Test part',bodies:[{...newBody(),size:{width:280,height:82,depth:190}}]},workpiece.x,workpiece.y);
-const practicePlan = () => ({...defaultPlan(),name:'Test inspection',alignment:{...defaultAlignment(),preset:true},
+const practicePlan = () => ({...defaultPlan(),name:'Test inspection',clearance:30,alignment:{...defaultAlignment(),preset:true},
   features:{point:true,plane:true},checks:{height:true,variation:true}});
 
 test('the practice inspection uses the mounted stylus offset and records fixture and machine coordinates', () => {

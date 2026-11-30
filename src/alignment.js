@@ -1,11 +1,17 @@
-export const alignmentAxes = { spatial: ['+Z', '-Z'], planar: ['+X', '+Y', '-X', '-Y'] };
+import { Vector3 } from 'three';
+import { coordinates, fitDatum, sameFixture, solve3, stockTargets, vector } from './datum-features.js';
+
+const axes = ['x', 'y', 'z'];
+const unit = axes.map((_, i) => new Vector3().setComponent(i, 1));
+const signedAxes = ['+X', '+Y', '+Z', '-X', '-Y', '-Z'];
+export const alignmentAxes = { spatial: signedAxes, planar: signedAxes };
 
 export const alignmentFields = {
-  spatial: { label: 'Spatial Rotation', options: ['plane'] },
-  planar: { label: 'Planar Rotation', options: ['fixture-x', 'fixture-y'] },
-  x: { label: 'X Origin', options: ['point'] },
-  y: { label: 'Y Origin', options: ['point'] },
-  z: { label: 'Z Origin', options: ['point', 'plane'] },
+  spatial: { label: 'Spatial Rotation', options: ['plane'], accepts: ['plane', 'line', 'cylinder'] },
+  planar: { label: 'Planar Rotation', options: ['fixture-x', 'fixture-y'], accepts: ['plane', 'line', 'circle', 'cylinder', 'point'] },
+  x: { label: 'X Origin', options: ['point', 'plane'], accepts: ['point', 'plane', 'line', 'circle', 'cylinder'] },
+  y: { label: 'Y Origin', options: ['point', 'plane'], accepts: ['point', 'plane', 'line', 'circle', 'cylinder'] },
+  z: { label: 'Z Origin', options: ['point', 'plane'], accepts: ['point', 'plane', 'line', 'circle', 'cylinder'] },
 };
 
 export const alignmentReferences = {
@@ -21,10 +27,11 @@ export function defaultAlignment() {
 export function savedAlignment(data) {
   const alignment = defaultAlignment();
   for (const [field, spec] of Object.entries(alignmentFields)) {
-    if (spec.options.includes(data?.[field])) alignment[field] = data[field];
+    const value = data?.[field];
+    if (spec.options.includes(value) || typeof value === 'string' && /^datum:[a-z0-9-]+$/.test(value)) alignment[field] = value;
   }
-  for (const [field, options] of Object.entries(alignmentAxes)) {
-    if (options.includes(data?.[field + 'Axis'])) alignment[field + 'Axis'] = data[field + 'Axis'];
+  for (const [field, values] of Object.entries(alignmentAxes)) {
+    if (values.includes(data?.[field + 'Axis'])) alignment[field + 'Axis'] = data[field + 'Axis'];
   }
   for (const key of ['automatic', 'manual', 'zero', 'preset']) {
     if (typeof data?.[key] === 'boolean') alignment[key] = data[key];
@@ -32,34 +39,120 @@ export function savedAlignment(data) {
   if (typeof data?.name === 'string') alignment.name = data.name.trim().slice(0, 64);
   if (typeof data?.comment === 'string') alignment.comment = data.comment.trim().slice(0, 640);
   const measured = data?.measured;
-  if (measured && [measured.x, measured.y, measured.z, measured.heading].every(Number.isFinite)) {
-    alignment.measured = { x: measured.x, y: measured.y, z: measured.z, heading: measured.heading, vertical: measured.vertical === -1 ? -1 : 1 };
+  if (measured && axes.every((axis) => Number.isFinite(measured[axis]))) {
+    if (Array.isArray(measured.basis) && measured.basis.length === 3 &&
+        measured.basis.every((axis) => axis && axes.every((key) => Number.isFinite(axis[key])))) {
+      const [x, y, z] = measured.basis.map(vector);
+      if ([x,y,z].every((axis) => Math.abs(axis.lengthSq()-1) < 1e-5) && x.clone().cross(y).dot(z) > .99999) {
+        alignment.measured = { ...coordinates(measured), basis: measured.basis.map(coordinates) };
+      }
+    } else if (Number.isFinite(measured.heading)) {
+      alignment.measured = { ...coordinates(measured), heading: measured.heading, vertical: measured.vertical === -1 ? -1 : 1 };
+    }
   }
   return alignment;
 }
 
-export function availableAlignmentReferences(field, features) {
-  return alignmentFields[field].options.filter(ref => ref.startsWith('fixture-') ? features.plane : features[ref]);
+export function availableAlignmentReferences(field, features, datums = []) {
+  const spec = alignmentFields[field];
+  return [
+    ...spec.options.filter(ref => ref.startsWith('fixture-') ? features.plane : features[ref]),
+    ...datums.filter((datum) => spec.accepts.includes(datum.type)).map((datum) => datum.id),
+  ];
 }
 
-export function alignmentFrame(alignment, features, part) {
+function getDatums(features, part, datums) {
+  const stock = features.point || features.plane ? stockTargets(part) : {};
+  const references = Object.fromEntries(datums.filter((datum) => sameFixture(datum.fixture, part)).map((datum) => [datum.id, datum]));
+  if (features.point && stock.point) references.point = fitDatum('point', [stock.point]);
+  if (features.plane) {
+    references.plane = fitDatum('plane', stock.plane);
+    references['fixture-x'] = { type: 'line', axis: coordinates(unit[0]) };
+    references['fixture-y'] = { type: 'line', axis: coordinates(unit[1]) };
+  }
+  return references;
+}
+
+function axisIndex(value) {
+  return axes.indexOf(value?.[1]?.toLowerCase());
+}
+
+function orient(axis, signName) {
+  if (axis.getComponent(axisIndex(signName)) < -1e-8) axis.negate();
+  if (signName[0] === '-') axis.negate();
+  return axis;
+}
+
+function originConstraint(reference, axis) {
+  const point = vector(reference.origin);
+  let direction = axis.clone();
+  if (reference.type === 'plane') {
+    direction = vector(reference.axis);
+    if (Math.abs(direction.dot(axis)) < 1e-6) return null;
+  } else if (reference.type === 'line' || reference.type === 'cylinder') {
+    const line = vector(reference.axis);
+    direction.addScaledVector(line, -axis.dot(line));
+    if (direction.lengthSq() < 1e-8) return null;
+    direction.normalize();
+  }
+  return { row: direction.toArray(), value: direction.dot(point) };
+}
+
+export function datumAlignment(alignment, features, part, datums = []) {
+  if (!part) return null;
+  if (alignment.preset) return { x: part.x, y: part.y, z: 0, heading: 0, vertical: 1 };
+  const reference = getDatums(features, part, datums);
+  const primary = reference[alignment.spatial];
+  const primaryIndex = axisIndex(alignment.spatialAxis);
+  if (primaryIndex < 0 || !primary?.axis || !alignmentFields.spatial.accepts.includes(primary.type)) return null;
+  const main = orient(vector(primary.axis), alignment.spatialAxis);
+  const secondary = reference[alignment.planar];
+  if (alignment.planar && !secondary) return null;
+  const secondaryIndex = alignment.planarAxis ? axisIndex(alignment.planarAxis) : primaryIndex === 0 ? 1 : 0;
+  if (secondaryIndex < 0 || secondaryIndex === primaryIndex) return null;
+  const originReferences = axes.map((key) => reference[alignment[key]]);
+  if (originReferences.some((ref) => !ref?.origin)) return null;
+
+  let clock;
+  if (secondary?.type === 'point' || secondary?.type === 'circle') {
+    // Clock from the selected XY location to the point or center.
+    const origin = vector(originReferences[0].origin);
+    const guess = unit.map((axis, i) => vector(originReferences[i].origin).dot(axis));
+    origin.fromArray(guess);
+    clock = vector(secondary.origin).sub(origin);
+  } else clock = secondary?.axis ? vector(secondary.axis) : unit[secondaryIndex].clone();
+  const basis = [];
+  basis[primaryIndex] = main;
+  clock.addScaledVector(main, -clock.dot(main));
+  if (clock.lengthSq() < 1e-8) {
+    if (secondary) return null;
+    const fallback = unit[(3 - primaryIndex - secondaryIndex)].clone();
+    clock.copy(fallback).addScaledVector(main, -fallback.dot(main));
+  }
+  basis[secondaryIndex] = orient(clock.normalize(), alignment.planarAxis || '+' + axes[secondaryIndex].toUpperCase());
+  const remaining = 3 - primaryIndex - secondaryIndex;
+  basis[remaining] = basis[(remaining + 1) % 3].clone().cross(basis[(remaining + 2) % 3]).normalize();
+  const constraints = originReferences.map((item, i) => originConstraint(item, basis[i]));
+  if (constraints.some((item) => !item)) return null;
+  const origin = solve3(constraints.map((item) => item.row), constraints.map((item) => item.value));
+  return origin ? { ...coordinates(origin), basis: basis.map(coordinates) } : null;
+}
+
+export function alignmentFrame(alignment, features, part, datums = []) {
   if (!part) return null;
   if (alignment.manual || !alignment.automatic) return alignment.measured;
-  if (alignment.preset) return { x: part.x, y: part.y, z: 0, heading: 0, vertical: 1 };
-  if (!alignment.spatialAxis || !alignment.planarAxis ||
-      Object.keys(alignmentFields).some(field => !availableAlignmentReferences(field, features).includes(alignment[field]))) return null;
-  const vertical = alignment.spatialAxis === '+Z' ? 1 : -1;
-  const angle = { '+X': 0, '+Y': Math.PI / 2, '-X': Math.PI, '-Y': -Math.PI / 2 };
-  const direction = alignment.planar === 'fixture-x' ? 0 : Math.PI / 2;
-  return { x: part.x, y: part.y, z: part.top, vertical,
-    heading: direction - vertical * angle[alignment.planarAxis] };
+  return datumAlignment(alignment, features, part, datums);
+}
+
+export function planFrame(plan, part) {
+  return alignmentFrame(plan.alignment, plan.features, part, plan.datums);
 }
 
 export function manualAlignmentFromPoints(points, part) {
   const touches = points.filter(point => point.kind === 'Measurement'
     && Math.abs(point.x - part.x) <= part.width / 2
     && Math.abs(point.y - part.y) <= part.depth / 2
-    && Math.abs(point.z - part.top) <= .05
+    && (point.normal ? point.normal.z > .8 : Math.abs(point.z - part.top) <= .05)
     && (!part.heightAt || Math.abs((part.heightAt(point.x, point.y) ?? Infinity) - point.z) <= .05));
   const origin = touches[0];
   if (!origin) return null;
@@ -68,9 +161,21 @@ export function manualAlignmentFromPoints(points, part) {
   return { x: origin.x, y: origin.y, z: origin.z, heading: Math.atan2(alongX.y - origin.y, alongX.x - origin.x), vertical: 1 };
 }
 
-export function alignedPoint(point, frame, zero) {
-  const dx = point.x - (zero ? frame.x : 0), dy = point.y - (zero ? frame.y : 0);
-  const cos = Math.cos(frame.heading), sin = Math.sin(frame.heading);
-  return { x: dx * cos + dy * sin, y: frame.vertical * (-dx * sin + dy * cos),
-    z: frame.vertical * (point.z - (zero ? frame.z : 0)) };
+export function frameBasis(frame) {
+  if (frame?.basis) return frame.basis;
+  const cos = Math.cos(frame?.heading ?? 0), sin = Math.sin(frame?.heading ?? 0);
+  const vertical = frame?.vertical ?? 1;
+  return [{x:cos,y:sin,z:0}, {x:-sin*vertical,y:cos*vertical,z:0}, {x:0,y:0,z:vertical}];
+}
+
+export function alignedPoint(point, frame, zero = true) {
+  const offset = vector(point);
+  if (frame && zero) offset.sub(vector(frame));
+  return Object.fromEntries(frameBasis(frame).map((axis, i) => [axes[i], offset.dot(vector(axis))]));
+}
+
+export function machinePoint(point, frame) {
+  const result = frame ? vector(frame) : new Vector3();
+  frameBasis(frame).forEach((axis, i) => result.addScaledVector(vector(axis), point[axes[i]]));
+  return coordinates(result);
 }

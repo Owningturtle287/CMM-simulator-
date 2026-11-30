@@ -1,0 +1,131 @@
+import { Vector3 } from 'three';
+import { alignedPoint, frameBasis, machinePoint, planFrame } from './alignment.js';
+import { axes, travel } from './machine.js';
+
+export const clearanceOrder = ['+Z', '+Y', '+X', '-Z', '-Y', '-X'];
+export const clearanceLimits = { min: 10, max: 150 }; // Older programs saved a single height offset.
+
+export function savedBox(box) {
+  if (!box || !['base', 'machine'].includes(box.alignment) || !clearanceOrder.every(key => Number.isFinite(box.planes?.[key]))) return null;
+  const planes = Object.fromEntries(clearanceOrder.map(key => [key, box.planes[key]]));
+  if (axes.some(axis => planes['+' + axis.toUpperCase()] <= planes['-' + axis.toUpperCase()])) return null;
+  return { alignment: box.alignment, planes };
+}
+
+export function boxFrame(plan, part, alignment = plan.clearanceBox?.alignment) {
+  return alignment === 'base' ? planFrame(plan, part) : null;
+}
+
+export function boxCorners(box, frame) {
+  const { planes } = box;
+  const values = ['X', 'Y', 'Z'].map(axis => [planes['-' + axis], planes['+' + axis]]);
+  return [0,1,2,3,4,5,6,7].map(i => machinePoint({
+    x: values[0][i & 1], y: values[1][(i >> 1) & 1], z: values[2][(i >> 2) & 1],
+  }, frame));
+}
+
+const boundsCache = new WeakMap();
+function partBounds(part, frame) {
+  const key = JSON.stringify([frame?.x, frame?.y, frame?.z, frameBasis(frame)]);
+  const cached = boundsCache.get(part);
+  if (cached?.key === key) return cached.bounds;
+  const origin = frame ?? { x:0, y:0, z:0 };
+  const basis = frameBasis(frame).map(axis => new Vector3(axis.x, axis.y, axis.z));
+  const local = new Vector3(), offset = new Vector3(), min = new Vector3(Infinity,Infinity,Infinity), max = min.clone().negate();
+  function include(x, y, z) {
+    offset.set(x - origin.x, y - origin.y, z - origin.z);
+    local.set(...basis.map(axis => offset.dot(axis)));
+    min.min(local);
+    max.max(local);
+  }
+  if (part.group) {
+    const point = new Vector3();
+    for (const mesh of part.group.children) {
+      const positions = mesh.geometry.getAttribute('position');
+      for (let i = 0; i < positions.count; i++) {
+        point.fromBufferAttribute(positions, i).applyMatrix4(mesh.matrixWorld);
+        include(part.x + point.x, part.y - point.z, point.y);
+      }
+    }
+  } else {
+    for (const x of [-part.width/2, part.width/2])
+      for (const y of [-part.depth/2, part.depth/2])
+        for (const z of [0, part.top]) include(part.x+x, part.y+y, z);
+  }
+  const bounds = [min, max];
+  boundsCache.set(part, { key, bounds });
+  return bounds;
+}
+
+export function cadClearanceBox(part, alignment, frame, margin) {
+  if (!part || (alignment === 'base' && !frame) || !Number.isFinite(margin) || margin < 0) return null;
+  const [min, max] = partBounds(part, frame);
+  const planes = {};
+  const basis = frameBasis(frame);
+  for (const [i, axis] of ['X', 'Y', 'Z'].entries()) {
+    planes['-' + axis] = min.getComponent(i) - margin;
+    planes['+' + axis] = max.getComponent(i) + margin;
+    // Keep the granite-side face reachable when this frame axis is vertical.
+    if (basis[i].z > .999999) planes['-' + axis] = Math.max(planes['-' + axis], 0 - (frame?.z ?? 0));
+    if (basis[i].z < -.999999) planes['+' + axis] = Math.min(planes['+' + axis], frame?.z ?? 0);
+  }
+  return { alignment, planes };
+}
+
+export function clearanceIssue(box, frame, part) {
+  if (!part) return 'Place a workpiece on the granite.';
+  if (box?.alignment === 'base' && !frame) return 'Set the Base Alignment or select the Machine frame.';
+  if (!savedBox(box)) return 'Enter all six clearance values with each + face above its matching − face.';
+  const [min, max] = partBounds(part, frame);
+  for (const [i, axis] of ['X','Y','Z'].entries()) {
+    if (box.planes['-' + axis] > min.getComponent(i) + .005 ||
+        box.planes['+' + axis] < max.getComponent(i) - .005) return 'The clearance box must enclose the entire workpiece.';
+  }
+  return '';
+}
+
+export function planClearance(plan, machine) {
+  const { part, tipOffset } = machine;
+  if (!part) return { issue: 'Place a workpiece on the granite.' };
+  const box = plan.clearanceBox;
+  if (!box && plan.clearance >= clearanceLimits.min && plan.clearance <= clearanceLimits.max) {
+    return { height: part.top + plan.clearance - tipOffset };
+  }
+  if (!box) return { issue: 'Open Clearance Plane and set the six faces first.' };
+  const frame = boxFrame(plan, part);
+  const issue = clearanceIssue(box, frame, part);
+  if (issue) return { issue };
+  const corners = boxCorners(box, frame);
+  const height = Math.max(...corners.map(point => point.z)) - tipOffset;
+  if (height < part.top - tipOffset + .1 || height > travel.z) {
+    return { issue: 'Set a reachable clearance face above the workpiece.' };
+  }
+  return { height, corners };
+}
+
+export function teachPlane(box, frame, tip, index) {
+  const key = clearanceOrder[index];
+  const position = alignedPoint(tip, frame);
+  return { ...box, planes: { ...box.planes, [key]: position[key[1].toLowerCase()] } };
+}
+
+export function testClearancePlane(machine, box, frame, key) {
+  if (!machine.canStart() || !machine.loaded || !machine.speed || !machine.part) return machine.report('Enable the drives, mount a stylus, and finish current motion before a test drive.');
+  if (!clearanceOrder.includes(key) || !Number.isFinite(box.planes[key])) return machine.report('Enter the selected clearance value first.');
+  const point = alignedPoint(machine.tipPosition, frame);
+  point[key[1].toLowerCase()] = box.planes[key];
+  const target = machinePoint(point, frame);
+  const z = target.z - machine.tipOffset;
+  if (target.x < -1e-6 || target.x > travel.x + 1e-6 || target.y < -1e-6 || target.y > travel.y + 1e-6 ||
+      target.z < -1e-6 || z > travel.z + 1e-6) return machine.report('This point on the selected plane is outside axis travel.');
+  const { part } = machine;
+  if (target.z < part.top + 2 && Math.abs(target.x - part.x) < part.width / 2 + 2 &&
+      Math.abs(target.y - part.y) < part.depth / 2 + 2) return machine.report('Jog outside the workpiece before testing this face.');
+  const raise = Math.max(machine.position.z, part.top + 25 - machine.tipOffset, z);
+  const travelSteps = machine.dock ? machine.clearanceSteps() : [];
+  return machine.startPlan([...travelSteps,
+    { goal: { z: raise }, label: 'Raising for clearance plane test' },
+    { goal: { x: Math.max(0, Math.min(travel.x, target.x)), y: Math.max(0, Math.min(travel.y, target.y)) }, label: 'Travelling above the test position' },
+    { goal: { z: Math.max(-machine.tipOffset, z) }, label: 'Reaching the selected clearance plane', rate: 35 },
+  ], `Clearance plane ${key} reached.`);
+}

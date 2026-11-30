@@ -1,6 +1,8 @@
-import { alignmentAxes, alignmentFields, alignmentFrame, alignmentReferences, availableAlignmentReferences,
+import { alignmentAxes, alignmentFields, datumAlignment, alignmentReferences, availableAlignmentReferences,
   defaultAlignment, manualAlignmentFromPoints, savedAlignment } from './alignment.js';
 import { icon } from './icons.js';
+import { datumTypes, fitDatum, sameFixture } from './datum-features.js';
+import { formatInches } from './calibration.js';
 
 const rowIcons = { spatial: 'cube', planar: 'rotarySettings', x: 'target', y: 'target', z: 'height' };
 
@@ -41,6 +43,20 @@ export function baseAlignmentLayout() {
         <label class="base-alignment-options" id="base-comment-area" hidden>Alignment comment
           <textarea id="base-comment" rows="2" maxlength="640"></textarea>
         </label>
+        <details class="base-measured-datums" id="base-measured-datums">
+          <summary>Datum features from probed points</summary>
+          <div class="base-fit-controls">
+            <label>Feature type <select id="base-fit-type">${Object.entries(datumTypes).map(([id, type]) => `<option value="${id}">${type.label}</option>`).join('')}</select></label>
+            <label>Feature name <input id="base-fit-name" maxlength="48" placeholder="Optional"></label>
+            <button type="button" id="base-fit-add">Add datum</button>
+          </div>
+          <p id="base-fit-help"></p>
+          <div id="base-fit-points" class="base-fit-points" role="group" aria-label="Touches for datum fitting"></div>
+          <div class="base-fit-library">
+            <label>Defined datums <select id="base-fit-library"></select></label>
+            <button type="button" id="base-fit-remove">Remove datum</button>
+          </div>
+        </details>
         <div class="base-alignment-datums">${Object.entries(alignmentFields).map(datumRow).join('')}</div>
         <div class="base-alignment-run">
           <div>
@@ -71,12 +87,70 @@ export function setupBaseAlignment(machine, apply, viewMachine) {
   const status = get('alignment-status');
   const execute = get('execute').querySelector('span');
   const instruction = 'Touch the part top to capture two points. Touch the origin first, then a point along +X. Reopen Base Alignment to apply them.';
-  let plan, draft, capture;
+  let plan, draft, capture, datumDraft = [];
+  const fits = () => datumDraft.filter(datum => sameFixture(datum.fixture, machine.part));
+  const touches = () => (plan.surfacePoints ?? []).filter(point => sameFixture(point.fixture, machine.part));
+  const referenceFrame = () => datumAlignment(draft, plan.features, machine.part, datumDraft);
+
+  function populateFits() {
+    const points = get('fit-points');
+    points.replaceChildren();
+    for (const [index, point] of touches().entries()) {
+      const label = document.createElement('label');
+      const check = document.createElement('input');
+      check.type = 'checkbox';
+      check.value = index;
+      const xyz = [point.x, point.y, point.z].map(formatInches).join('  ');
+      label.append(check, document.createTextNode(`Point ${index + 1}  ·  ${xyz} in`));
+      points.append(label);
+    }
+    const library = get('fit-library');
+    library.replaceChildren(new Option('Select datum', ''), ...datumDraft.map(datum => new Option(datum.name, datum.id)));
+    get('fit-remove').disabled = !datumDraft.length;
+    updateFitHelp();
+  }
+
+  function updateFitHelp() {
+    const type = get('fit-type').value;
+    const minimum = datumTypes[type].minimum;
+    get('fit-help').textContent = touches().length
+      ? type === 'cylinder' ? 'Select six or more wall touches at two separated heights.'
+        : type === 'point' ? 'Select one captured touch.'
+        : `Select ${minimum} or more captured touches for this feature.`
+      : 'Touch the placed workpiece in machine view to collect datum points.';
+  }
+
+  get('fit-type').addEventListener('change', updateFitHelp);
+  get('fit-add').addEventListener('click', () => {
+    const available = touches();
+    const selected = [...get('fit-points').querySelectorAll('input:checked')].map(input => available[Number(input.value)]);
+    const type = get('fit-type').value;
+    const geometry = fitDatum(type, selected);
+    if (!geometry) return feedback('Select enough distinct touches for a stable datum fit.');
+    const name = get('fit-name').value.trim() || `${datumTypes[type].label} ${datumDraft.length + 1}`;
+    const datum = { ...geometry, name, id: 'datum:' + crypto.randomUUID(), fixture: selected[0].fixture };
+    datumDraft.push(datum);
+    draft.preset = false;
+    get('fit-name').value = '';
+    populateFits();
+    populate();
+    get('fit-library').value = datum.id;
+    feedback(`${name} added. Assign it to the rotation or origin fields below.`);
+  });
+  get('fit-remove').addEventListener('click', () => {
+    const id = get('fit-library').value;
+    if (!id) return;
+    datumDraft = datumDraft.filter(datum => datum.id !== id);
+    for (const field of datums) if (draft[field] === id) draft[field] = '';
+    populateFits();
+    populate();
+    feedback('Datum removed.');
+  });
 
   function populate() {
     for (const field of datums) {
-      const choices = availableAlignmentReferences(field, plan.features);
-      get(field).replaceChildren(new Option('', ''), ...choices.map(ref => new Option(alignmentReferences[ref], ref)));
+      const choices = availableAlignmentReferences(field, plan.features, fits());
+      get(field).replaceChildren(new Option('', ''), ...choices.map(ref => new Option(alignmentReferences[ref] ?? datumDraft.find(datum => datum.id === ref).name, ref)));
     }
     for (const key of textFields) get(key).value = draft[key];
     for (const key of preferences) get(key).checked = draft[key];
@@ -85,15 +159,15 @@ export function setupBaseAlignment(machine, apply, viewMachine) {
   function feedback(message = '') {
     execute.textContent = capture ? 'Apply recorded touches' : 'Execute Manual Run Now';
     get('automatic').disabled = draft.manual;
-    const ready = alignmentFrame({ ...draft, automatic: true }, plan.features, machine.part);
+    const ready = draft.manual && draft.measured || referenceFrame();
     status.textContent = message || (capture ? instruction : ready
       ? draft.manual ? 'Recorded alignment ready' : draft.preset ? 'Placed part frame selected' : 'Datum assignment ready'
-      : 'Choose datum references or open Special for the placed part frame.');
+      : 'Choose a spatial datum and three origins. Add planar rotation when the part needs clocking.');
   }
 
   function finish(message) {
-    if (!draft.manual) draft.measured = alignmentFrame({ ...draft, automatic: true }, plan.features, machine.part);
-    apply(savedAlignment(draft), message);
+    if (!draft.manual) draft.measured = referenceFrame();
+    apply(savedAlignment(draft), message, datumDraft);
     capture = null;
     dialog.close();
   }
@@ -106,7 +180,10 @@ export function setupBaseAlignment(machine, apply, viewMachine) {
   for (const key of textFields) {
     get(key).addEventListener(get(key).tagName === 'SELECT' ? 'change' : 'input', () => {
       draft[key] = get(key).value;
-      if (key !== 'name' && key !== 'comment') draft.preset = false;
+      if (key !== 'name' && key !== 'comment') {
+        draft.preset = false;
+        draft.measured = null;
+      }
       feedback();
     });
   }
@@ -152,10 +229,17 @@ export function setupBaseAlignment(machine, apply, viewMachine) {
       return;
     }
     if (!capture) {
+      const measured = referenceFrame();
+      if (measured && !draft.preset) {
+        draft.manual = true;
+        draft.measured = measured;
+        finish('Manual base alignment set from datum features.');
+        return;
+      }
       draft.manual = true;
       draft.preset = false;
       draft.measured = null;
-      capture = { plan, draft, previousPoints: new Set(machine.points) };
+      capture = { plan, draft, datums: datumDraft, previousPoints: new Set(machine.points) };
       machine.report(instruction);
       dialog.close();
       viewMachine();
@@ -176,8 +260,10 @@ export function setupBaseAlignment(machine, apply, viewMachine) {
       plan = current;
       if (capture?.plan !== current) capture = null;
       draft = capture ? capture.draft : savedAlignment(current.alignment);
+      datumDraft = capture ? capture.datums : structuredClone(current.datums ?? []);
       if (!draft.name) draft.name = current.name.trim();
       populate();
+      populateFits();
       toggle(get('special'), get('special-options'), false);
       toggle(get('comment-toggle'), get('comment-area'), Boolean(draft.comment));
       feedback();

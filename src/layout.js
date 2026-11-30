@@ -1,5 +1,6 @@
 import { partEditorLayout } from './part-editor.js';
 import { icon } from './icons.js';
+import { clearanceTeachLayout } from './clearance-setup.js';
 import { mobileConsole } from './mobile-console.js';
 import { workstationLayout } from './workstation.js';
 import { qualificationLayout } from './qualification.js';
@@ -20,10 +21,17 @@ function lamp(id, x, y, style = '') {
 function joystick(axis) {
   const vertical = axis === 'z';
   const label = vertical ? 'Left joystick, Z up and down' :
-    'Right joystick, X and Y. Tap center to record an intermediate point.';
+    'Right joystick, X and Y';
   return `<button class="stick ${vertical ? 'left' : 'right'}-stick" type="button" data-stick="${axis}" title="${label}" aria-label="${label}">
     <span class="stick-gaiter"></span><span class="stick-knob"></span>
   </button>`;
+}
+
+function joystickButton(axis) {
+  const right = axis === 'xy';
+  const label = right ? 'Right joystick I-POS' : 'Left joystick rotary enable';
+  return `<button type="button" class="stick-top ${right ? 'right' : 'left'}-top" data-key="${right ? 'intermediate' : 'rotary'}"
+    title="${label}" aria-label="${label}"><span aria-hidden="true">${right ? 'I-POS' : 'RT'}</span></button>`;
 }
 
 function console() {
@@ -34,6 +42,7 @@ function console() {
       <img class="console-logo" src="${logo}" alt="ZEISS">
       ${joystick('z')}
       ${joystick('xy')}
+      ${joystickButton('z')}${joystickButton('xy')}
       <span class="stick-text stick-text-z">Z</span><span class="stick-text stick-text-x">X</span><span class="stick-text stick-text-y">Y</span>
       ${button('unlock-left', 11.1, 56.5, icon('unlock'), 'Left joystick unlock', 'unlock')}
       ${button('unlock-right', 89.1, 56.5, icon('unlock'), 'Right joystick unlock', 'unlock')}
@@ -141,6 +150,7 @@ export function layout() {
             </div>
           </div>
         </div>
+        ${clearanceTeachLayout()}
         <div class="mobile-readout" role="group" aria-label="Machine coordinates in inches">
           ${axes.map(a => `<span class="${a}"><b>${a.toUpperCase()}</b> <code id="mobile-${a}"></code></span>`).join('')}
         </div>
@@ -188,7 +198,7 @@ export function layout() {
       </div>
       ${console()}
     </section>
-    ${mobileConsole(joystick, logo)}
+    ${mobileConsole(joystick, joystickButton, logo)}
     <footer><span>Independent simulator</span></footer>
   </main>
   ${workstationLayout()}
@@ -223,7 +233,7 @@ export function layout() {
       <dt>Change a stylus</dt><dd>With drives on and AUTO selected, open Quick Actions and choose Change stylus system. Each adapter slides into its socket from the front. The magnetic receiver releases the old plate and slides the selected plate out. Each system has a single downward tip.</dd>
       <dt>Calibrate the master probe</dt><dd>Select Calibrate master probe in Quick Actions. Set the sphere direction and pressure limit, then confirm to mount the MasterProbe and measure the sphere. Use the Probe view to follow the tip.</dd>
       <dt>Power and reference</dt><dd>Press the red mushroom to stop. Press it again to simulate twisting it loose, then press M to enable drives. For reference travel, press Shift, Return, then F12.</dd>
-      <dt>Record a point</dt><dd>Jog until the ruby touches the workpiece and the Contact light comes on. Captured points appear in the workstation. Click the center of the right stick to record an intermediate travel point.</dd>
+      <dt>Record a point</dt><dd>Jog until the ruby touches the workpiece and the Contact light comes on. Captured points appear in the workstation. Use the right I-POS button to capture an intermediate position or teach a clearance face.</dd>
       <dt>Console functions</dt><dd>Menu opens the built-in settings. Shift, Return, then F5 or F6 switches AUTO or MAN. The physical keypad uses the same shortcuts. The optional rotary table, articulated probe, and host function keys require their corresponding hardware or software.</dd>
     </dl>
   </dialog>`;

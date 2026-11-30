@@ -456,3 +456,18 @@
 .touch-indicators [data-lamp="probing"].on { background: #ffcf67; box-shadow: 0 0 4px #efc361; }
 .touch-indicators [data-lamp="error"].on { background: #ff635f; box-shadow: 0 0 4px #ff6257; }
 .touch-indicators output { color: #dfedff; min-width: 6ch; text-align: right; }
+
+.touch-wing { position: relative; }
+.touch-wing .stick { width: min(calc(100% - 19px), 23dvh); }
+.touch-wing .left-stick { justify-self: end; }
+.touch-wing .right-stick { justify-self: start; }
+.touch-wing .stick-top {
+  top: 49%;
+  min-width: 26px;
+  min-height: 28px;
+  width: 26%;
+  transform: translateY(-50%);
+  font-size: clamp(6px, 1.2vw, 8px);
+}
+.touch-wing .left-top { left: -3px; }
+.touch-wing .right-top { right: -3px; }

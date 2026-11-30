@@ -1,12 +1,13 @@
 import { probingRate } from './machine.js';
 import { formatInches } from './calibration.js';
-import { alignedPoint, alignmentFrame, defaultAlignment, savedAlignment } from './alignment.js';
+import { alignedPoint, defaultAlignment, planFrame, savedAlignment } from './alignment.js';
+import { clearanceLimits, planClearance, savedBox } from './clearance-box.js';
+import { savedDatums, stockTargets } from './datum-features.js';
 
-export const clearanceLimits = { min: 10, max: 150 };
 export const heightTolerance = .05;
 
 export const defaultPlan = () => ({
-  name: 'Untitled measurement plan', alignment: defaultAlignment(), clearance: 30,
+  name: 'Untitled measurement plan', alignment: defaultAlignment(), clearance: null, clearanceBox: null,
   features: { point: false, plane: false }, checks: { height: false, variation: false },
 });
 
@@ -16,6 +17,9 @@ export function savedPlan(data) {
   plan.name = data.name.trim().slice(0, 64);
   plan.alignment = savedAlignment(data.alignment ?? { preset: data.aligned === true });
   if (Number.isFinite(data.clearance) && data.clearance >= clearanceLimits.min && data.clearance <= clearanceLimits.max) plan.clearance = data.clearance;
+  plan.clearanceBox = savedBox(data.clearanceBox);
+  const datums = savedDatums(data.datums);
+  if (datums.length) plan.datums = datums;
   for (const feature of Object.keys(plan.features)) plan.features[feature] = data.features?.[feature] === true;
   plan.checks.height = (plan.features.point || plan.features.plane) && data.checks?.height === true;
   plan.checks.variation = plan.features.plane && data.checks?.variation === true;
@@ -32,10 +36,9 @@ export function savedPlan(data) {
 export function inspectionBlocker(machine, plan) {
   if (!plan.name.trim()) return 'Enter a measurement plan name.';
   if (!machine.part) return 'Place a part on the granite from the Part workshop.';
-  if (!alignmentFrame(plan.alignment, plan.features, machine.part)) return 'Set the part base alignment first.';
-  if (!(plan.clearance >= clearanceLimits.min && plan.clearance <= clearanceLimits.max)) {
-    return `Set clearance between ${formatInches(clearanceLimits.min)} and ${formatInches(clearanceLimits.max)} in.`;
-  }
+  if (!planFrame(plan, machine.part)) return 'Set the part base alignment first.';
+  const clearance = planClearance(plan, machine);
+  if (clearance.issue) return clearance.issue;
   if (!plan.features.point && !plan.features.plane) return 'Add a point or plane feature first.';
 
   if (!machine.drives || machine.stopped) return 'Enable the drives to run the plan.';
@@ -49,37 +52,14 @@ export function inspectionBlocker(machine, plan) {
   return '';
 }
 
-const targetCache = new WeakMap();
-
 export function inspectionTargets(features, part) {
   if (!part) return [];
-  let cache = targetCache.get(part);
-  if (!cache) { cache = new Map(); targetCache.set(part, cache); }
-  const key = (features.point ? 1 : 0) + (features.plane ? 2 : 0);
-  if (cache.has(key)) return cache.get(key);
-  const targets = [], chosen = new Set();
-  const candidates = [];
-  for (let row = -6; row <= 6; row++) for (let column = -6; column <= 6; column++) {
-    const x = part.x + column * part.width / 13, y = part.y + row * part.depth / 13;
-    const z = part.heightAt(x, y);
-    if (z != null && Math.abs(part.top - z) < .025) candidates.push({ x, y, z });
-  }
-  function nearest(x, y, feature) {
-    let best, distance = Infinity;
-    for (const point of candidates) {
-      const d = Math.hypot(point.x - x, point.y - y);
-      if (d < distance && !chosen.has(point)) { distance = d; best = point; }
-    }
-    if (best) { targets.push({ ...best, feature }); chosen.add(best); }
-  }
-  if (features.point) nearest(part.x, part.y, 'Point');
-  if (features.plane) {
-    const mark = targets.length;
-    for (const [dx, dy] of [[-1,-1],[1,-1],[1,1],[-1,1]]) nearest(part.x + dx * part.width * .23, part.y + dy * part.depth * .23, 'Plane');
-    if (targets.length !== mark + 4) targets.length = 0;
-  }
-  cache.set(key, targets);
-  return targets;
+  const { point, plane } = stockTargets(part);
+  if (features.plane && plane.length !== 4) return [];
+  return [
+    ...(features.point && point ? [{ ...point, feature: 'Point' }] : []),
+    ...(features.plane ? plane.map(target => ({ ...target, feature: 'Plane' })) : []),
+  ];
 }
 
 export function runInspection(machine, plan) {
@@ -90,11 +70,11 @@ export function runInspection(machine, plan) {
   }
   const { x, y, top } = machine.part;
   const targets = inspectionTargets(plan.features, machine.part);
-  const frame = alignmentFrame(plan.alignment, plan.features, machine.part);
+  const frame = planFrame(plan, machine.part);
   const zero = plan.alignment.zero;
   const nominalHeight = alignedPoint({ x, y, z: top }, frame, zero).z;
   const run = { state: 'running', name: plan.name, count: targets.length, samples: [], targets, nominalHeight, checks: { ...plan.checks } };
-  const clearance = top + plan.clearance - machine.tipOffset;
+  const { height: clearance } = planClearance(plan, machine);
   const forceTravel = machine.triggerDeflection + .2;
   const steps = machine.clearanceSteps();
   steps.push(

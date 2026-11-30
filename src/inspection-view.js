@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { inspectionTargets, clearanceLimits } from './inspection.js';
+import { inspectionTargets } from './inspection.js';
+import { boxCorners, cadClearanceBox, planClearance } from './clearance-box.js';
+import { clearanceOutline } from './clearance-outline.js';
 import { createSoftwareView } from './software-view.js';
 
 const angles = { iso: [0.47, 0.37, 0.49], top: [0, 0.72, 0.00001], front: [0, 0.07, 0.69] };
@@ -31,17 +33,17 @@ export function createInspectionView(container, selectFeature) {
     view = 'iso',
     span = 0.19;
   const markers = Array.from({ length: 5 }, () => {
-    const marker = new THREE.Mesh(new THREE.SphereGeometry(0.0045, 13, 9), new THREE.MeshStandardMaterial());
+    const marker = new THREE.Mesh(new THREE.SphereGeometry(0.0024, 13, 9), new THREE.MeshStandardMaterial());
     marker.visible = false;
     scene.add(marker);
     return marker;
   });
   const captured = new THREE.Group();
-  const dotGeometry = new THREE.SphereGeometry(0.0016, 14, 10);
+  const dotGeometry = new THREE.SphereGeometry(0.00095, 14, 10);
   const arrowStem = new THREE.CylinderGeometry(0.00048, 0.00048, 0.011, 10);
   const arrowTip = new THREE.ConeGeometry(0.00165, 0.004, 12);
-  const normalMaterial = new THREE.MeshStandardMaterial({ color: 0x1a714d, emissive: 0x08331c });
-  const selectedMaterial = new THREE.MeshStandardMaterial({ color: 0xf2ad36, emissive: 0x633600 });
+  const dotMaterial = new THREE.MeshStandardMaterial({ color: 0x8ddbff, emissive: 0x12628a });
+  const arrowMaterial = new THREE.MeshStandardMaterial({ color: 0xffdf29, emissive: 0x826400 });
   const vertical = new THREE.Vector3(0, 1, 0);
   scene.add(captured);
   let capturedPoints, capturedPart, capturedSelection;
@@ -55,13 +57,14 @@ export function createInspectionView(container, selectFeature) {
     for (const [index, point] of (points ?? []).entries()) {
       if (point.fixture.name !== part.design.name || point.fixture.x !== part.x || point.fixture.y !== part.y) continue;
       const feature = `captured-${index}`;
-      const material = selected === feature ? selectedMaterial : normalMaterial;
+
       const marker = new THREE.Group();
       marker.position.set((point.x - part.x) / 1000, point.z / 1000, (part.y - point.y) / 1000);
       marker.quaternion.setFromUnitVectors(vertical, new THREE.Vector3(point.normal.x, point.normal.z, -point.normal.y).normalize());
-      const dot = new THREE.Mesh(dotGeometry, material);
-      const stem = new THREE.Mesh(arrowStem, material);
-      const arrow = new THREE.Mesh(arrowTip, material);
+      const dot = new THREE.Mesh(dotGeometry, dotMaterial);
+      if (selected === feature) dot.scale.setScalar(1.25);
+      const stem = new THREE.Mesh(arrowStem, arrowMaterial);
+      const arrow = new THREE.Mesh(arrowTip, arrowMaterial);
       for (const mesh of [dot, stem, arrow]) mesh.userData.feature = feature;
       stem.position.y = .0055;
       arrow.position.y = .013;
@@ -69,9 +72,8 @@ export function createInspectionView(container, selectFeature) {
       captured.add(marker);
     }
   }
-  const rim = new THREE.LineLoop(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0x407bac }));
-  rim.visible = false;
-  scene.add(rim);
+  const clearance = clearanceOutline();
+  scene.add(clearance.group);
   const probe = new THREE.Group();
   const sty = new THREE.Mesh(
     new THREE.CylinderGeometry(0.003, 0.003, 0.054, 10),
@@ -123,22 +125,12 @@ export function createInspectionView(container, selectFeature) {
       model = wrapper;
       span = Math.max(0.053, Math.hypot(part.width, part.depth, part.top) * 0.00065);
       datum.y = part.top * 0.00052;
-      const x = (part.width + 30) * 0.0005,
-        z = (part.depth + 30) * 0.0005;
-      rim.geometry.dispose();
-      rim.geometry = new THREE.BufferGeometry().setFromPoints(
-        [
-          [-x, -z],
-          [x, -z],
-          [x, z],
-          [-x, z],
-        ].map(([x, z]) => new THREE.Vector3(x, 0, z)),
-      );
+
     }
     size();
     setView(view);
   }
-  function update({ plan, selected, run, showClearance, machine }) {
+  function update({ plan, selected, run, showClearance, machine, previewClearance, editingClearance }) {
     if (part !== machine.part) changePart(machine.part);
     showCaptured(plan.surfacePoints, selected);
     const targets = inspectionTargets(plan.features, part);
@@ -149,14 +141,19 @@ export function createInspectionView(container, selectFeature) {
       marker.position.set((t.x - part.x) / 1000, (t.z + 5) / 1000, (part.y - t.y) / 1000);
       marker.userData.feature = t.feature.toLowerCase();
       marker.material.color.set(
-        i < (run?.samples.length ?? 0) ? 0x227548 : t.feature === 'Point' ? 0x7951bf : 0x007d8a,
+        i < (run?.samples.length ?? 0) ? 0x8ddbff : t.feature === 'Point' ? 0x7951bf : 0x007d8a,
       );
       marker.scale.setScalar(selected === marker.userData.feature ? 1.35 : 1);
     }
-    rim.visible = Boolean(
-      part && showClearance && plan.clearance >= clearanceLimits.min && plan.clearance <= clearanceLimits.max,
-    );
-    if (part) rim.position.y = (part.top + plan.clearance) / 1000;
+    let corners = previewClearance;
+    if (part && showClearance && !editingClearance) {
+      const route = planClearance(plan, machine);
+      corners = route.corners;
+      if (!corners && route.height != null) {
+        corners = boxCorners(cadClearanceBox(part, 'machine', null, plan.clearance), null);
+      }
+    }
+    clearance.update(corners, point => [(point.x - part.x) / 1000, point.z / 1000, (part.y - point.y) / 1000]);
     const tip = machine.tipPosition;
     probe.visible = Boolean(part && run?.state === 'running' && tip.z < part.top + 110);
     if (probe.visible) probe.position.set((tip.x - part.x) / 1000, tip.z / 1000, (part.y - tip.y) / 1000);

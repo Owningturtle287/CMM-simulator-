@@ -10,10 +10,10 @@ const digits = [
   ['7', 'pqrs'], ['8', 'tuv'], ['9', 'wxyz'],
 ];
 
-export function mobileConsole(joystick, logo) {
+export function mobileConsole(joystick, joystickButton, logo) {
   return `<section class="touch-console" aria-label="Mobile control console">
     <div class="touch-wing">
-      ${joystick('z')}
+      ${joystick('z')}${joystickButton('z')}
       <div class="touch-wing-label"><img src="${logo}" alt="ZEISS"><span>Z</span></div>
     </div>
     <div class="touch-face">
@@ -79,7 +79,7 @@ export function mobileConsole(joystick, logo) {
       </div>
     </div>
     <div class="touch-wing">
-      ${joystick('xy')}
+      ${joystick('xy')}${joystickButton('xy')}
       <div class="touch-wing-label">XY</div>
     </div>
     <div id="mobile-lcd" class="touch-lcd" aria-label="Mobile controller display" hidden></div>

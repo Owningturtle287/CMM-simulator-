@@ -4,6 +4,7 @@ import './style.css';
 import './mobile-mode.css';
 import './workstation.css';
 import './base-alignment.css';
+import './clearance-setup.css';
 import './qualification.css';
 import { Machine, axes, masterStylus, ports, stylusLabel, travel } from './machine.js';
 import { createScene } from './scene.js';
@@ -56,7 +57,7 @@ const elements = {
 
 let scene;
 let openingWorkstation = false;
-const workstation = setupWorkstation(machine, () => scene?.closeWorkstation(), releaseInputs, snapshot => scene?.paintWorkstation(snapshot));
+const workstation = setupWorkstation(machine, () => scene?.closeWorkstation(), releaseInputs, snapshot => scene?.paintWorkstation(snapshot), openWorkstation);
 const partEditor = setupPartEditor(machine, () => scene?.closeWorkstation());
 const qualification = setupQualification(machine, openStylusPicker,
   focusProbe => {
@@ -66,11 +67,14 @@ function openWorkstation() {
   if (openingWorkstation) return;
   releaseInputs();
   openingWorkstation = true;
-  const open = () => {
-    openingWorkstation = false;
-    workstation.open();
-  };
-  if (!scene?.openWorkstation(open)) open();
+  return new Promise(resolve => {
+    const open = () => {
+      openingWorkstation = false;
+      workstation.open();
+      resolve();
+    };
+    if (!scene?.openWorkstation(open)) open();
+  });
 }
 function openPartWorkshop() {
   if (openingWorkstation) return;
@@ -162,7 +166,8 @@ for (const event of ['pointerdown', 'pointerup', 'touchend', 'click', 'keydown']
 
 function command(key) {
   if (['estop', 'drives', 'side', 'esc', 'lock-toggle'].includes(key)) releaseInputs();
-  const result = controller.press(key);
+  const captured = key === 'intermediate' ? workstation.captureClearance() : undefined;
+  const result = captured ?? controller.press(key);
   if (result && ((key === 'point' && !machine.touching) || key === 'intermediate')) tone(710);
   updateUI();
 }
@@ -253,10 +258,8 @@ $$('[data-stick]').forEach(stick => {
   stick.addEventListener('pointerdown', event => {
     if (event.button !== 0 || [...pointers.values()].some(value => value.element === stick)) return;
     stick.setPointerCapture(event.pointerId);
-    const grip = stick.querySelector('.stick-knob').getBoundingClientRect();
-    const center = Math.hypot(event.clientX - grip.x - grip.width / 2, event.clientY - grip.y - grip.height / 2) < grip.width * 0.38;
     pointers.set(event.pointerId, {
-      startX: event.clientX, startY: event.clientY, element: stick, center, moved: false, input: {},
+      startX: event.clientX, startY: event.clientY, element: stick, input: {},
     });
   });
   stick.addEventListener('pointermove', event => {
@@ -268,25 +271,17 @@ $$('[data-stick]').forEach(stick => {
     const dy = pointer.startY - event.clientY;
     const x = stick.dataset.stick === 'xy' ? limit(dx) : 0;
     const y = limit(dy);
-    pointer.moved ||= Math.hypot(dx, dy) > 5;
     pointer.input = stick.dataset.stick === 'xy' ? { x, y } : { z: y };
     stickVector(stick, x, y);
   });
-  const end = (event, accept) => {
-    const pointer = pointers.get(event.pointerId);
+  const end = (event) => {
     pointers.delete(event.pointerId);
     stickVector(stick, 0, 0);
-    if (accept && pointer?.center && !pointer.moved) {
-      command(stick.dataset.stick === 'xy' ? 'intermediate' : 'rotary');
-    }
   };
-  stick.addEventListener('pointerup', event => end(event, true));
-  stick.addEventListener('pointercancel', event => end(event, false));
+  stick.addEventListener('pointerup', end);
+  stick.addEventListener('pointercancel', end);
   stick.addEventListener('lostpointercapture', event => {
-    if (pointers.has(event.pointerId)) end(event, false);
-  });
-  stick.addEventListener('click', event => {
-    if (event.detail === 0) command(stick.dataset.stick === 'xy' ? 'intermediate' : 'rotary');
+    if (pointers.has(event.pointerId)) end(event);
   });
 });
 
