@@ -1013,8 +1013,8 @@ export function createScene(container, onWorkstation, onPartWorkshop) {
     const points = lastClearance.corners.map(point => new THREE.Vector3(...worldPosition(point)));
     camera.updateMatrixWorld();
     const visible = clearancePose && points.every(point => {
-      const { x, y } = point.clone().project(camera);
-      return x > 2 * reserved - .98 && x < .98 && Math.abs(y) < verticalRoom;
+      const { x, y, z } = point.clone().project(camera);
+      return x > 2 * reserved - .98 && x < .98 && Math.abs(y) < verticalRoom && Math.abs(z) < 1;
     });
     framedClearance = lastClearance;
     if (visible) return;
@@ -1026,8 +1026,11 @@ export function createScene(container, onWorkstation, onPartWorkshop) {
     const halfWidth = Math.max(.04, ...offsets.map(point => Math.abs(point.dot(right))));
     const halfHeight = Math.max(.04, ...offsets.map(point => Math.abs(point.dot(up))));
     camera.zoom = Math.min(control.maxZoom, camera.right * (1 - reserved) * .8 / halfWidth, camera.top * verticalRoom * .9 / halfHeight);
+    const eyeOffset = camera.position.clone().sub(control.target);
+    const radius = Math.max(...offsets.map(point => point.length()));
+    eyeOffset.setLength(Math.max(eyeOffset.length(), radius + camera.near + .05));
     center.addScaledVector(right, -reserved * camera.right / camera.zoom);
-    camera.position.add(center.clone().sub(control.target));
+    camera.position.copy(center).add(eyeOffset);
     control.target.copy(center);
     camera.updateProjectionMatrix();
     control.update();

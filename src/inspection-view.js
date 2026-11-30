@@ -113,7 +113,9 @@ export function createInspectionView(container, selectFeature) {
   function setView(name) {
     view = name;
     controls.target.copy(datum);
-    camera.position.set(...angles[name]).add(datum);
+    const distanceScale = Math.max(1, span * 2);
+    camera.position.set(...angles[name]).multiplyScalar(distanceScale).add(datum);
+    camera.far = Math.max(10, distanceScale * 4);
     camera.zoom = 1;
     camera.updateProjectionMatrix();
     controls.update();
