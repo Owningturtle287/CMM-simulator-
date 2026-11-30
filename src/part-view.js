@@ -1,14 +1,18 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { createSoftwareView } from './software-view.js';
+import { millimetersPerInch } from './calibration.js';
 import { buildPart, disposePart, faceAt, partFace, prismDatum } from './part-model.js';
+
+const gridDivisions = 60;
+const gridSize = (gridDivisions * millimetersPerInch) / 1000;
 
 export function createPartView(container, onFace) {
   const canvas = document.createElement('canvas');
   const gl = canvas.getContext('webgl2', { antialias: true });
   const renderer = gl
     ? new THREE.WebGLRenderer({ canvas, context: gl, antialias: true })
-    : createSoftwareView({ floorY: 0, gridSize: 1, gridDivisions: 24, contactShadow: false, gridVisible: false });
+    : createSoftwareView({ floorY: 0, gridSize, gridDivisions, contactShadow: false, gridVisible: false });
   const surface = renderer.domElement;
   container.prepend(surface);
   surface.setAttribute('aria-label', '3D part model. Tap a face to select it.');
@@ -17,9 +21,13 @@ export function createPartView(container, onFace) {
   scene.add(new THREE.HemisphereLight(0xf6f8fd, 0x69839a, 2.45));
   const light = new THREE.DirectionalLight(0xfff4e7, 2.1);
   light.position.set(1, 2, 1);
-  const grid = new THREE.GridHelper(1, 30, 0x90a9bc, 0xb8cad7);
+  const grid = new THREE.GridHelper(gridSize, gridDivisions, 0x90a9bc, 0xb8cad7);
   grid.visible = false;
   const datum = new THREE.AxesHelper(0.023);
+  const axisColors = datum.geometry.getAttribute('color');
+  // Three.js Y is the vertical workshop Z axis.
+  for (const i of [2, 3]) axisColors.setXYZ(i, 0.1, 0.35, 1);
+  for (const i of [4, 5]) axisColors.setXYZ(i, 0.1, 0.8, 0.25);
   datum.visible = false;
   scene.add(light, grid, datum);
   const camera = new THREE.OrthographicCamera(-0.1, 0.1, 0.1, -0.1, 0.001, 15);

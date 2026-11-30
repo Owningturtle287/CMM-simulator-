@@ -1,14 +1,15 @@
 import { formatInches, millimetersPerInch as inch } from './calibration.js';
 import {
   faceName,
+  attachPart,
   borePositions,
   faceCoordinates,
   maxPatternCount,
+  patternSize,
   prismDatum,
   holeFits,
   newBody,
   newPart,
-  partFace,
   partFaces,
   placePart,
   disposePart,
@@ -17,6 +18,7 @@ import {
 } from './part-model.js';
 import { createPartView } from './part-view.js';
 import { icon } from './icons.js';
+import { partThumbnail } from './part-thumbnail.js';
 
 const catalogKey = 'accura.parts.v1';
 const shapeOptions = Object.entries(shapes)
@@ -24,6 +26,11 @@ const shapeOptions = Object.entries(shapes)
   .join('');
 const length = (label, id, value = '') =>
   `<label>${label}<input id="${id}" type="number" step="any" inputmode="decimal" value="${value}"></label>`;
+
+const axisText = (axis, suffix) =>
+  `<span data-part-axis="${axis}" data-axis-suffix="${suffix}">${axis === 'first' ? 'X' : 'Y'}${suffix}</span>`;
+const axisLength = (axis, suffix, id, value) => length(axisText(axis, suffix), id, value);
+const cloneId = 'clone-body';
 
 export function partEditorLayout() {
   return `<dialog id="part-editor" aria-labelledby="part-title"><div class="part-shell">
@@ -52,14 +59,14 @@ export function partEditorLayout() {
           <section data-part-pane="shape">
             <label>Primitive <select id="part-shape">${shapeOptions}</select></label>
             <div id="part-dimensions"><div id="part-sizes" class="part-fields"></div>
-              <button id="part-remove-body" type="button">Remove body</button></div>
+              <div class="part-inline-actions"><button id="part-clone-body" type="button">Clone body</button><button id="part-remove-body" type="button">Remove body</button></div></div>
           </section>
           <section data-part-pane="hole" hidden>
             <form id="part-hole-form">
               <div class="part-fields">
                 <label>Hole<select id="part-bores"></select></label>
                 <label>Coordinates<select id="part-datum"><option value="corner">Part origin</option><option value="center">Face center</option></select></label>
-                ${length('U (in)', 'part-hole-u')}${length('V (in)', 'part-hole-v')}
+                ${axisLength('first', ' (in)', 'part-hole-u')}${axisLength('second', ' (in)', 'part-hole-v')}
                 ${length('Diameter (in)', 'part-hole-diameter', '0.250000')}
                 <label>Termination<select id="part-hole-type"><option value="through">Through</option><option value="blind">Blind</option></select></label>
                 <div id="part-depth-field" hidden>${length('Blind depth (in)', 'part-hole-depth', '0.500000')}</div>
@@ -73,27 +80,31 @@ export function partEditorLayout() {
                   ${length('Counterbore depth (in)', 'part-counter-depth', '0.125000')}
                 </div>
               </details>
-              <label>Pattern<select id="part-pattern"><option value="">Single</option><option value="linear">Linear array</option><option value="polar">Polar array</option></select></label>
+              <label>Pattern<select id="part-pattern"><option value="">Single</option><option value="linear">Linear array</option><option value="matrix">Matrix array</option><option value="polar">Polar array</option></select></label>
               <div id="part-pattern-fields" hidden>
                 <div class="part-fields">
-                  <label>Count<input id="part-pattern-count" type="number" min="2" max="${maxPatternCount}" step="1" value="4"></label>
-                  <div id="part-linear-u">${length('U spacing (in)', 'part-step-u', '0.500000')}</div>
-                  <div id="part-linear-v">${length('V spacing (in)', 'part-step-v', '0.000000')}</div>
+                  <label id="part-count-field">Count<input id="part-pattern-count" type="number" min="2" max="${maxPatternCount}" step="1" value="4"></label>
+                  <label id="part-column-field" hidden>${axisText('first', ' count')}<input id="part-columns" type="number" min="2" max="12" step="1" value="2"></label>
+                  <label id="part-row-field" hidden>${axisText('second', ' count')}<input id="part-rows" type="number" min="2" max="12" step="1" value="2"></label>
+                  <div id="part-linear-u">${axisLength('first', ' spacing (in)', 'part-step-u', '0.500000')}</div>
+                  <div id="part-linear-v">${axisLength('second', ' spacing (in)', 'part-step-v', '0.000000')}</div>
                   <div id="part-polar-radius">${length('Radius (in)', 'part-radius', '0.625000')}</div>
                   <div id="part-polar-angle">${length('Start angle (°)', 'part-angle', '0')}</div>
                   <div id="part-polar-sweep">${length('Sweep (°)', 'part-sweep', '360')}</div>
                 </div>
-                <div class="part-skip"><span>Tap a position to skip it</span><div id="part-skip-positions" aria-label="Pattern positions"></div></div>
+                <div class="part-skip"><span id="part-skip-caption">Tap a position to skip it</span><div id="part-skip-positions" aria-label="Pattern positions"></div></div>
               </div>
-              <div class="part-hole-actions"><button type="submit" id="part-drill">Add hole</button><button type="button" id="part-remove-hole">Remove hole</button></div>
+              <div class="part-hole-actions"><button type="submit" id="part-drill">Add hole</button><button type="button" id="part-clone-hole">Clone hole</button><button type="button" id="part-remove-hole">Remove hole</button></div>
             </form>
           </section>
           <section data-part-pane="mate" hidden>
-            <h3>Add a body to the selected face</h3>
+            <h3>Saved part toolbox</h3>
+            <div id="part-toolbox" class="part-toolbox" aria-label="Saved parts available for mating"></div>
+            <p id="part-toolbox-empty" class="part-note" hidden>Save a part to add it to the toolbox.</p>
             <form id="part-mate-form">
-              <label>Shape to add <select id="part-mate-type">${shapeOptions}</select></label>
-              <label>Mating face <select id="part-mate-source"></select></label>
-              <div class="part-fields">${length('Offset U (in)', 'part-mate-u')}${length('Offset V (in)', 'part-mate-v')}
+              <label>Base body mating face<select id="part-mate-source"></select></label>
+              <label class="part-check"><input id="part-mate-snap" type="checkbox" checked> Snap face centers</label>
+              <div class="part-fields">${axisLength('first', ' offset (in)', 'part-mate-u')}${axisLength('second', ' offset (in)', 'part-mate-v')}
                 ${length('Rotation (°)', 'part-mate-twist', '0')}</div>
               <button type="submit">Mate faces</button>
             </form>
@@ -126,7 +137,11 @@ export function setupPartEditor(machine, close) {
     pending,
     pendingResult = true,
     skips = new Set();
-  let datumPreference = 'corner';
+  let datumPreference = 'corner',
+    mateChoice = cloneId,
+    clonedBody = null,
+    clonedHole = null;
+  const thumbnails = new WeakMap();
   let catalog = [];
   try {
     const stored = JSON.parse(localStorage.getItem(catalogKey));
@@ -197,6 +212,7 @@ export function setupPartEditor(machine, close) {
       status('Kept the last valid dimensions.');
     }
     pane = name;
+    if (pane === 'mate') renderToolbox();
     for (const tab of dialog.querySelectorAll('[data-part-tab]'))
       tab.setAttribute('aria-pressed', String(tab.dataset.partTab === name));
     for (const section of dialog.querySelectorAll('[data-part-pane]'))
@@ -209,15 +225,31 @@ export function setupPartEditor(machine, close) {
   }
   function setCenter(u, v) {
     const coordinates = basis();
-    set('hole-u', u - coordinates.u);
-    set('hole-v', (v - coordinates.v) * coordinates.direction);
+    set('hole-u', (u - coordinates.u) * coordinates.xSign);
+    set('hole-v', (v - coordinates.v) * coordinates.ySign);
+  }
+
+  function updateAxisLabels() {
+    const [first, second] = basis().axes;
+    for (const label of dialog.querySelectorAll('[data-part-axis]')) {
+      const axis = label.dataset.partAxis === 'first' ? first : second;
+      label.textContent = axis + label.dataset.axisSuffix;
+    }
+  }
+  function patternCount() {
+    return patternSize({
+      type: $('pattern').value,
+      count: $('pattern-count').valueAsNumber,
+      columns: $('columns').valueAsNumber,
+      rows: $('rows').valueAsNumber,
+    });
   }
   function draftHole() {
-    const coordinates = basis();
+    const { u, v, xSign, ySign } = basis();
     const hole = {
       face,
-      u: value('hole-u') + coordinates.u,
-      v: value('hole-v') * coordinates.direction + coordinates.v,
+      u: value('hole-u') * xSign + u,
+      v: value('hole-v') * ySign + v,
       diameter: value('hole-diameter'),
       depth: value('hole-depth'),
       through: $('hole-type').value === 'through',
@@ -226,23 +258,44 @@ export function setupPartEditor(machine, close) {
       hole.counterbore = { diameter: value('counter-diameter'), depth: value('counter-depth') };
     const type = $('pattern').value;
     if (type) {
-      const count = $('pattern-count').valueAsNumber;
-      const common = { type, count, skip: [...skips].filter((i) => i <= count).sort((a, b) => a - b) };
-      hole.pattern =
-        type === 'linear'
-          ? { ...common, stepU: value('step-u'), stepV: value('step-v') * coordinates.direction }
-          : {
-              ...common,
-              radius: value('radius'),
-              angle: $('angle').valueAsNumber * coordinates.direction,
-              sweep: $('sweep').valueAsNumber * coordinates.direction,
-            };
+      const count = patternCount();
+      const skip = [...skips].filter((i) => i <= count).sort((a, b) => a - b);
+      const stepU = value('step-u') * xSign,
+        stepV = value('step-v') * ySign;
+      if (type === 'linear') hole.pattern = { type, count, stepU, stepV, skip };
+      else if (type === 'matrix')
+        hole.pattern = {
+          type,
+          columns: $('columns').valueAsNumber,
+          rows: $('rows').valueAsNumber,
+          stepU,
+          stepV,
+          skip,
+        };
+      else {
+        const direction = xSign * ySign,
+          zeroAngle = xSign < 0 ? 180 : 0;
+        hole.pattern = {
+          type,
+          count,
+          radius: value('radius'),
+          angle: zeroAngle + $('angle').valueAsNumber * direction,
+          sweep: $('sweep').valueAsNumber * direction,
+          skip,
+        };
+      }
     }
     return hole;
   }
   function skipButtons() {
-    const count = $('pattern-count').valueAsNumber;
-    $('skip-positions').replaceChildren();
+    const count = patternCount();
+    const positions = $('skip-positions');
+    const matrix = $('pattern').value === 'matrix';
+    positions.replaceChildren();
+    positions.classList.toggle('part-matrix-positions', matrix);
+    if (matrix) positions.style.setProperty('--part-matrix-columns', $('columns').valueAsNumber);
+    $('skip-caption').textContent =
+      count > maxPatternCount ? `Up to ${maxPatternCount} positions per pattern` : 'Tap a position to skip it';
     if (!Number.isInteger(count) || count < 2 || count > maxPatternCount) return;
     for (let i = 1; i <= count; i++) {
       const button = document.createElement('button');
@@ -251,7 +304,7 @@ export function setupPartEditor(machine, close) {
       button.textContent = i;
       button.setAttribute('aria-label', 'Pattern position ' + i);
       button.setAttribute('aria-pressed', String(!skips.has(i)));
-      $('skip-positions').append(button);
+      positions.append(button);
     }
   }
   function holeButtons() {
@@ -259,18 +312,26 @@ export function setupPartEditor(machine, close) {
     $('drill').hidden = selected;
     $('drill').textContent = $('pattern').value ? 'Add pattern' : 'Add hole';
     $('remove-hole').disabled = !selected;
+    $('clone-hole').disabled = !selected;
     $('remove-hole').textContent =
       selected && body().holes[Number($('bores').value)].pattern ? 'Remove pattern' : 'Remove hole';
     $('depth-field').hidden = $('hole-type').value !== 'blind';
     $('counterbore-fields').hidden = !$('counterbore').checked;
     const type = $('pattern').value;
     $('pattern-fields').hidden = !type;
-    for (const name of ['linear-u', 'linear-v']) $(name).hidden = type !== 'linear';
+    for (const name of ['linear-u', 'linear-v']) $(name).hidden = type !== 'linear' && type !== 'matrix';
+    $('count-field').hidden = type === 'matrix';
+    $('column-field').hidden = $('row-field').hidden = type !== 'matrix';
     for (const name of ['polar-radius', 'polar-angle', 'polar-sweep']) $(name).hidden = type !== 'polar';
   }
   function refreshPreview() {
     if (!view) return;
     if (pane !== 'hole') {
+      if (pane === 'mate') {
+        const { xSign, ySign } = faceCoordinates(body(), face, false);
+        view.select(index, face, value('mate-u') * xSign, value('mate-v') * ySign);
+        return;
+      }
       view.select(index, face, u, v);
       return;
     }
@@ -291,13 +352,18 @@ export function setupPartEditor(machine, close) {
     set('counter-depth', current.counterbore?.depth ?? 0.125 * inch);
     $('pattern').value = current.pattern?.type ?? '';
     $('pattern-count').value = current.pattern?.count ?? 4;
-    set('step-u', current.pattern?.stepU ?? 0.5 * inch);
-    set('step-v', (current.pattern?.stepV ?? 0) * coordinates.direction);
+    $('columns').value = current.pattern?.columns ?? 2;
+    $('rows').value = current.pattern?.rows ?? 2;
+    set('step-u', current.pattern?.stepU == null ? 0.5 * inch : current.pattern.stepU * coordinates.xSign);
+    set('step-v', current.pattern?.stepV == null ? 0.5 * inch : current.pattern.stepV * coordinates.ySign);
     set('radius', current.pattern?.radius ?? 0.625 * inch);
-    $('angle').value = (current.pattern?.angle ?? 0) * coordinates.direction;
-    $('sweep').value = current.pattern ? (current.pattern.sweep ?? 360) * coordinates.direction : 360;
+    const direction = coordinates.xSign * coordinates.ySign;
+    const zeroAngle = coordinates.xSign < 0 ? 180 : 0;
+    $('angle').value = current.pattern?.angle == null ? 0 : (current.pattern.angle - zeroAngle) * direction;
+    $('sweep').value = current.pattern?.sweep == null ? 360 : current.pattern.sweep * direction;
     skips = new Set(current.pattern?.skip ?? []);
     $('face').value = face;
+    updateAxisLabels();
     skipButtons();
     holeButtons();
     refreshPreview();
@@ -328,9 +394,9 @@ export function setupPartEditor(machine, close) {
       new Option('New hole or pattern', ''),
       ...body().holes.map((hole, i) => new Option(holeOptionLabel(hole, i), i)),
     );
-    set('mate-u', u);
-    set('mate-v', v);
-    loadHole();
+    resetMateOffsets();
+    if (pane === 'mate') renderToolbox();
+    loadHole(clonedHole ? { ...clonedHole, face, u, v } : null);
   }
   function rebuild(fit = false) {
     if (!partFaces(body()).includes(face)) {
@@ -353,6 +419,8 @@ export function setupPartEditor(machine, close) {
     pending = null;
     pendingResult = true;
     design = structuredClone(next);
+    clonedBody = null;
+    clonedHole = null;
     key = id;
     index = u = v = 0;
     face = partFaces(body())[0];
@@ -409,6 +477,7 @@ export function setupPartEditor(machine, close) {
     list();
     $('saved').value = id;
     list();
+    if (pane === 'mate') renderToolbox();
     status(`Saved ${entry.design.name}`);
   };
   $('saved').onchange = list;
@@ -425,6 +494,7 @@ export function setupPartEditor(machine, close) {
     if (store(catalog.filter((item) => item.id !== id))) {
       if (id === key) key = '';
       list();
+      if (pane === 'mate') renderToolbox();
       status('Saved part deleted.');
     }
   };
@@ -499,15 +569,9 @@ export function setupPartEditor(machine, close) {
   };
   $('datum').onchange = () => {
     const previous = faceCoordinates(body(), face, datumPreference === 'corner');
-    const currentU = value('hole-u') + previous.u,
-      currentV = value('hole-v') * previous.direction + previous.v;
+    const currentU = value('hole-u') * previous.xSign + previous.u,
+      currentV = value('hole-v') * previous.ySign + previous.v;
     datumPreference = $('datum').value;
-    if (previous.direction !== basis().direction) {
-      for (const id of ['step-v', 'angle', 'sweep']) {
-        const control = $(id);
-        if (Number.isFinite(control.valueAsNumber)) control.value = String(-control.valueAsNumber);
-      }
-    }
     setCenter(currentU, currentV);
     refreshPreview();
   };
@@ -518,13 +582,17 @@ export function setupPartEditor(machine, close) {
   $('bores').onchange = () => {
     flush();
     pendingResult = true;
+    clonedHole = null;
     loadHole(body().holes[$('bores').value]);
   };
   function holeChange() {
     holeButtons();
     refreshPreview();
     const id = $('bores').value;
-    if (id === '') return;
+    if (id === '') {
+      if (clonedHole) clonedHole = draftHole();
+      return;
+    }
     queue(() => {
       const next = structuredClone(design);
       const hole = draftHole();
@@ -538,8 +606,13 @@ export function setupPartEditor(machine, close) {
   }
   $('hole-form').oninput = (event) => {
     if (event.target === $('bores') || event.target === $('datum')) return;
-    if (event.target === $('pattern-count')) {
-      const count = $('pattern-count').valueAsNumber;
+    if (['pattern-count', 'pattern', 'columns', 'rows'].some((id) => event.target === $(id))) {
+      if (event.target === $('pattern')) {
+        const type = $('pattern').value;
+        if (type === 'linear' && value('step-v') === 0.5 * inch) set('step-v', 0);
+        if (type === 'matrix' && value('step-v') === 0) set('step-v', 0.5 * inch);
+      }
+      const count = patternCount();
       if (Number.isInteger(count) && count >= 2 && count <= maxPatternCount) {
         skips = new Set([...skips].filter((i) => i <= count));
         if (skips.size === count) skips.delete(count);
@@ -553,7 +626,7 @@ export function setupPartEditor(machine, close) {
     if (!button) return;
     const position = Number(button.dataset.position);
     if (skips.has(position)) skips.delete(position);
-    else if (skips.size < $('pattern-count').valueAsNumber - 1) skips.add(position);
+    else if (skips.size < patternCount() - 1) skips.add(position);
     button.setAttribute('aria-pressed', String(!skips.has(position)));
     holeChange();
   };
@@ -567,6 +640,7 @@ export function setupPartEditor(machine, close) {
     }
     const next = structuredClone(design);
     next.bodies[index].holes.push(hole);
+    clonedHole = null;
     if (replace(next)) {
       $('bores').value = body().holes.length - 1;
       loadHole(hole);
@@ -583,43 +657,151 @@ export function setupPartEditor(machine, close) {
     next.bodies[index].holes.splice(Number(id), 1);
     if (replace(next)) status('Hole or pattern removed.');
   };
-  function mateSources() {
-    $('mate-source').replaceChildren(
-      ...partFaces(newBody($('mate-type').value))
-        .filter((id) => id !== 'wall')
-        .map((id) => new Option(faceName(id), id)),
-    );
-    $('mate-source').value = 'bottom';
+  $('clone-hole').onclick = () => {
+    if (!flush()) return;
+    clonedHole = structuredClone(draftHole());
+    $('bores').value = '';
+    loadHole(clonedHole);
+    status('Hole copied. Choose another location, then add it.');
+  };
+
+  function cloneSource() {
+    return { name: 'Clone selected body', bodies: [{ ...(clonedBody ?? body()), mate: null }] };
   }
-  $('mate-type').onchange = mateSources;
-  mateSources();
+
+  function mateSource() {
+    return mateChoice === cloneId ? cloneSource() : catalog.find((item) => item.id === mateChoice)?.design;
+  }
+
+  function showSourceFaces() {
+    const source = mateSource();
+    const current = $('mate-source').value;
+    const faces = source ? partFaces(source.bodies[0]).filter((face) => face !== 'wall') : [];
+    $('mate-source').replaceChildren(...faces.map((face) => new Option(faceName(face), face)));
+    $('mate-source').value = faces.includes(current)
+      ? current
+      : faces.includes('bottom')
+        ? 'bottom'
+        : (faces[0] ?? '');
+  }
+
+  const thumbnailWatcher = new IntersectionObserver(
+    (entries) => {
+      for (const entry of entries) {
+        if (!entry.isIntersecting) continue;
+        const tile = entry.target;
+        const item = catalog.find((record) => record.id === tile.dataset.part);
+        if (!item) {
+          thumbnailWatcher.unobserve(tile);
+          continue;
+        }
+        if (!thumbnails.has(item.design)) thumbnails.set(item.design, partThumbnail(item.design));
+        const src = thumbnails.get(item.design);
+        if (src) {
+          tile.querySelector('img').src = src;
+          tile.querySelector('img').hidden = false;
+        }
+        thumbnailWatcher.unobserve(tile);
+      }
+    },
+    { root: $('toolbox') },
+  );
+
+  function renderToolbox() {
+    if (mateChoice !== cloneId && !catalog.some((item) => item.id === mateChoice)) mateChoice = cloneId;
+    const toolbox = $('toolbox');
+    for (const child of toolbox.children) thumbnailWatcher.unobserve(child);
+    toolbox.replaceChildren();
+    $('toolbox-empty').hidden = Boolean(catalog.length);
+    for (const { id, design: source } of [{ id: cloneId, design: cloneSource() }, ...catalog]) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'part-brick';
+      button.dataset.part = id;
+      button.setAttribute('aria-pressed', String(id === mateChoice));
+      const image = document.createElement('img');
+      image.alt = '';
+      image.hidden = true;
+      const picture = document.createElement('span');
+      picture.className = 'part-brick-picture';
+      picture.innerHTML = icon('cube');
+      picture.append(image);
+      const name = document.createElement('span');
+      name.textContent = source.name;
+      button.append(picture, name);
+      toolbox.append(button);
+      if (id === cloneId) {
+        const template = clonedBody ?? body();
+        if (!thumbnails.has(template)) thumbnails.set(template, partThumbnail(source));
+        const src = thumbnails.get(template);
+        if (src) {
+          image.src = src;
+          image.hidden = false;
+        }
+      } else thumbnailWatcher.observe(button);
+    }
+    showSourceFaces();
+  }
+
+  $('toolbox').onclick = (event) => {
+    const button = event.target.closest('button[data-part]');
+    if (!button) return;
+    mateChoice = button.dataset.part;
+    if (mateChoice === cloneId) {
+      clonedBody = structuredClone(body());
+      status(`Copied body ${index + 1}. Choose the target face and mate the copy.`);
+      renderToolbox();
+      $('toolbox').firstElementChild.focus();
+      return;
+    }
+    for (const tile of $('toolbox').children) tile.setAttribute('aria-pressed', String(tile === button));
+    showSourceFaces();
+  };
+
+  function resetMateOffsets() {
+    const { xSign, ySign } = faceCoordinates(body(), face, false);
+    const snap = $('mate-snap').checked;
+    $('mate-u').disabled = $('mate-v').disabled = snap;
+    set('mate-u', snap ? 0 : u * xSign);
+    set('mate-v', snap ? 0 : v * ySign);
+  }
+  $('mate-snap').onchange = () => {
+    resetMateOffsets();
+    refreshPreview();
+  };
+  for (const id of ['mate-u', 'mate-v']) $(id).oninput = refreshPreview;
+  $('clone-body').onclick = () => {
+    if (!flush()) return;
+    clonedBody = structuredClone(body());
+    mateChoice = cloneId;
+    showPane('mate');
+    status(`Copied body ${index + 1}. Choose the target face and mate the copy.`);
+  };
   $('mate-form').onsubmit = (event) => {
     event.preventDefault();
+    const source = mateSource();
+    if (!source) return;
+    const { xSign, ySign } = faceCoordinates(body(), face, false);
+    const snap = $('mate-snap').checked;
     const mate = {
       parent: index,
       face,
       source: $('mate-source').value,
-      u: value('mate-u'),
-      v: value('mate-v'),
+      u: snap ? 0 : value('mate-u') * xSign,
+      v: snap ? 0 : value('mate-v') * ySign,
       twist: $('mate-twist').valueAsNumber,
     };
-    const { maxU, maxV, round, radius } = partFace(body(), face);
-    if (
-      !Number.isFinite(mate.u) ||
-      !Number.isFinite(mate.v) ||
-      (round
-        ? Math.hypot(mate.u, mate.v) > round
-        : Math.abs(mate.u) > (radius ? Math.PI * radius : maxU) || Math.abs(mate.v) > maxV)
-    ) {
-      status('The mating point must be on the selected face.');
+    const next = attachPart(design, source, mate);
+    if (!next) {
+      status('Choose a point on the target face. Assemblies hold up to 16 bodies.');
       return;
     }
-    const next = structuredClone(design);
-    next.bodies.push(newBody($('mate-type').value, mate));
+    clonedHole = null;
+    const newIndex = design.bodies.length;
     if (replace(next, true)) {
-      select(next.bodies.length - 1, { face: partFaces(next.bodies.at(-1))[0], u: 0, v: 0 });
+      select(newIndex, { face: partFaces(next.bodies[newIndex])[0], u: 0, v: 0 });
       showPane('shape');
-      status('Faces mated. Set the dimensions of the new body.');
+      status(`Mated ${source.name}.`);
     }
   };
 

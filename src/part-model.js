@@ -5,34 +5,34 @@ export const shapes = {
   box: {
     label: 'Rectangular prism',
     fields: [
-      ['width', 'Width'],
-      ['height', 'Height'],
-      ['depth', 'Depth'],
+      ['width', 'X width'],
+      ['depth', 'Y depth'],
+      ['height', 'Z height'],
     ],
     size: { width: 102, height: 38, depth: 76 },
   },
   cylinder: {
     label: 'Cylinder',
     fields: [
-      ['diameter', 'Diameter'],
-      ['height', 'Height'],
+      ['diameter', 'XY diameter'],
+      ['height', 'Z height'],
     ],
     size: { diameter: 76, height: 44 },
   },
   cone: {
     label: 'Cone or frustum',
     fields: [
-      ['diameter', 'Base diameter'],
-      ['tip', 'Top diameter'],
-      ['height', 'Height'],
+      ['diameter', 'XY base diameter'],
+      ['tip', 'XY top diameter'],
+      ['height', 'Z height'],
     ],
     size: { diameter: 76, tip: 32, height: 52 },
   },
   hex: {
     label: 'Hexagonal prism',
     fields: [
-      ['diameter', 'Corner diameter'],
-      ['height', 'Height'],
+      ['diameter', 'XY corner diameter'],
+      ['height', 'Z height'],
     ],
     size: { diameter: 76, height: 38 },
     sides: 6,
@@ -40,8 +40,8 @@ export const shapes = {
   triangle: {
     label: 'Triangular prism',
     fields: [
-      ['diameter', 'Corner diameter'],
-      ['height', 'Height'],
+      ['diameter', 'XY corner diameter'],
+      ['height', 'Z height'],
     ],
     size: { diameter: 88, height: 38 },
     sides: 3,
@@ -152,15 +152,26 @@ export function prismDatum(body) {
 
 export function faceCoordinates(body, face, origin) {
   const corner = origin ? prismDatum(body) : null;
-  if (!corner || face === 'wall') return { u: 0, v: 0, direction: 1 };
+  const cap = face === 'top' || face === 'bottom';
+  const sideY = face === 'left' || face === 'right';
+  const sideX = face === 'front' || face === 'back';
+  const xSign = face === 'right' || face === 'back' ? -1 : 1;
+  const ySign = face === 'top' ? -1 : 1;
+  const axes = [cap || sideX ? 'X' : sideY ? 'Y' : face === 'wall' ? 'XY arc' : 'XY along face', cap ? 'Y' : 'Z'];
+  if (!corner || face === 'wall') return { u: 0, v: 0, xSign, ySign, axes };
   const basis = partFace(body, face);
   const offset = corner.sub(basis.point);
-  return { u: offset.dot(basis.u), v: offset.dot(basis.v), direction: face === 'top' ? -1 : 1 };
+  return { u: offset.dot(basis.u), v: offset.dot(basis.v), xSign, ySign, axes };
+}
+
+export function patternSize(pattern) {
+  return pattern.type === 'matrix' ? pattern.columns * pattern.rows : pattern.count;
 }
 
 function patternValid(pattern) {
   if (!pattern) return true;
-  const { count, skip, type } = pattern;
+  const { skip, type } = pattern;
+  const count = patternSize(pattern);
   if (
     !Number.isInteger(count) ||
     count < 2 ||
@@ -177,6 +188,16 @@ function patternValid(pattern) {
       Number.isFinite(pattern.stepV) &&
       Math.hypot(pattern.stepU, pattern.stepV) > 0.05
     );
+  if (type === 'matrix')
+    return (
+      Number.isInteger(pattern.columns) &&
+      pattern.columns >= 2 &&
+      Number.isInteger(pattern.rows) &&
+      pattern.rows >= 2 &&
+      [pattern.stepU, pattern.stepV].every(Number.isFinite) &&
+      Math.abs(pattern.stepU) > 0.05 &&
+      Math.abs(pattern.stepV) > 0.05
+    );
   return (
     type === 'polar' &&
     [pattern.radius, pattern.angle, pattern.sweep].every(Number.isFinite) &&
@@ -190,12 +211,16 @@ export function borePositions(hole, showSkipped = false) {
   const pattern = hole.pattern;
   if (!pattern) return [{ ...hole, index: 1, skipped: false }];
   if (!patternValid(pattern)) return [];
-  const { count, skip } = pattern;
+  const count = patternSize(pattern);
+  const { skip } = pattern;
   return Array.from({ length: count }, (_, i) => {
     let du, dv;
     if (pattern.type === 'linear') {
       du = i * pattern.stepU;
       dv = i * pattern.stepV;
+    } else if (pattern.type === 'matrix') {
+      du = (i % pattern.columns) * pattern.stepU;
+      dv = Math.floor(i / pattern.columns) * pattern.stepV;
     } else {
       const divisions = Math.abs(pattern.sweep) === 360 ? count : count - 1;
       const theta = ((pattern.angle + (i * pattern.sweep) / divisions) * Math.PI) / 180;
@@ -357,6 +382,34 @@ export function buildPart(design) {
   }
   group.updateMatrixWorld(true);
   return group;
+}
+
+export function mateLocationFits(body, face, u, v) {
+  if (!partFaces(body).includes(face) || !Number.isFinite(u) || !Number.isFinite(v)) return false;
+  const { maxU, maxV, round, radius } = partFace(body, face, u, v);
+  if (face === 'wall') return radius > 0 && Math.abs(u) <= Math.PI * radius && Math.abs(v) <= maxV;
+  if (round !== undefined) {
+    const sides = shapes[body.type].sides;
+    return Math.hypot(u, v) <= (sides ? round * Math.cos(Math.PI / sides) : round);
+  }
+  return Math.abs(u) <= maxU && Math.abs(v) <= maxV;
+}
+
+export function attachPart(design, source, mate) {
+  const target = design.bodies[mate.parent];
+  if (
+    !target ||
+    !validPart(source) ||
+    !partFaces(source.bodies[0]).includes(mate.source) ||
+    !Number.isFinite(mate.twist) ||
+    !mateLocationFits(target, mate.face, mate.u, mate.v) ||
+    design.bodies.length + source.bodies.length > 16
+  )
+    return null;
+  const copy = structuredClone(source.bodies);
+  copy[0].mate = { ...mate };
+  for (const body of copy.slice(1)) body.mate.parent += design.bodies.length;
+  return { ...design, bodies: [...design.bodies, ...copy] };
 }
 
 export function disposePart(group) {
