@@ -153,6 +153,10 @@ export function workstationLayout() {
               </div>
             </section>
           </div>
+          <section id="inspection-results" class="inspection-results" aria-labelledby="inspection-results-title" hidden>
+            <div class="inspection-results-head"><h3 id="inspection-results-title">Measurement results</h3><button type="button" data-inspection-action="results" aria-label="Close results">${icon('cross')}</button></div>
+            <p id="inspection-run-status"></p><div id="inspection-result-table"></div><div id="inspection-samples"></div>
+          </section>
         </aside>
         <section class="inspection-viewport" aria-label="3D inspection workspace">
           <div id="inspection-model">
@@ -162,10 +166,6 @@ export function workstationLayout() {
             <div class="inspection-view-key" aria-label="Axis colors"><span>X</span><span>Y</span><span>Z</span></div>
             <div class="inspection-point-key" aria-hidden="true"><span>Feature outline</span><span>Probe touch</span></div>
           </div>
-          <section id="inspection-results" class="inspection-results" aria-labelledby="inspection-results-title" hidden>
-            <div class="inspection-results-head"><h3 id="inspection-results-title">Measurement results</h3><button type="button" data-inspection-action="results" aria-label="Close results">${icon('cross')}</button></div>
-            <p id="inspection-run-status"></p><div id="inspection-result-table"></div><div id="inspection-samples"></div>
-          </section>
         </section>
       </div>
       <footer class="workstation-footer">

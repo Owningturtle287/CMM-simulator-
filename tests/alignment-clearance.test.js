@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { alignedPoint, datumAlignment, defaultAlignment, machinePoint, planFrame, savedAlignment } from '../src/alignment.js';
-import { boxCorners, cadClearanceBox, clearanceIssue, clearanceOrder, planClearance, savedBox, teachPlane, testClearancePlane } from '../src/clearance-box.js';
+import { boxCorners, cadClearanceBox, clearanceIssue, clearanceOrder, planClearance, previewClearanceBox, savedBox, teachPlane, testClearancePlane } from '../src/clearance-box.js';
 import { fitDatum } from '../src/datum-features.js';
 import { defaultPlan, inspectionBlocker, runInspection, savedPlan } from '../src/inspection.js';
 import { Machine } from '../src/machine.js';
@@ -107,4 +107,38 @@ test('CAD clearance encloses the stock and governs both the inspection and selec
   assert.equal(testClearancePlane(machine, clearanceBox, frame, '+X'), true);
   runMachine(machine);
   verifyPoint(alignedPoint(machine.tipPosition, frame), { x: clearanceBox.planes['+X'], y: 0, z: origin.z + 17 });
+});
+
+test('a clearance draft previews from part bounds and preserves typed faces until it is complete', () => {
+  const part = scenePart();
+  const box = { alignment: 'machine', planes: {} };
+  const emptyMachine = previewClearanceBox(box, null, null, 10);
+  verifyPoint(emptyMachine.corners[7], { x: 900, y: 1200, z: 800 });
+  const initial = previewClearanceBox(box, null, part, 10);
+  assert.deepEqual(initial.corners, boxCorners(cadClearanceBox(part, 'machine', null, 10), null));
+  assert.deepEqual(initial.confirmed, []);
+  box.planes['+Z'] = 80;
+  const edited = previewClearanceBox(box, null, part, 10);
+  near(edited.corners[7].z, 80);
+  near(edited.corners[7].x, initial.corners[7].x);
+  assert.deepEqual(edited.confirmed, ['+Z']);
+  assert.equal(savedBox(box), null);
+});
+
+test('I-POS previews follow the active corner while captured faces stay fixed in the base frame', () => {
+  const part = scenePart();
+  const blank = { alignment: 'base', planes: {} };
+  const upper = { x: 72, y: 65, z: 30 };
+  const lower = { x: -63, y: -59, z: -38 };
+  const captured = clearanceOrder.slice(0, 3).reduce((box, face, index) =>
+    teachPlane(box, origin, machinePoint(upper, origin), index), blank);
+  const moving = previewClearanceBox(captured, origin, part, 10, machinePoint(lower, origin), '-Z');
+  assert.deepEqual(moving.confirmed, ['+Z', '+Y', '+X']);
+  verifyPoint(alignedPoint(moving.corners[0], origin), lower);
+  verifyPoint(alignedPoint(moving.corners[7], origin), upper);
+  const complete = clearanceOrder.slice(3).reduce((box, face, index) =>
+    teachPlane(box, origin, machinePoint(lower, origin), index + 3), captured);
+  const result = previewClearanceBox(complete, origin, part, 10);
+  assert.deepEqual(result.confirmed, clearanceOrder);
+  assert.deepEqual(result.corners, boxCorners(savedBox(complete), origin));
 });

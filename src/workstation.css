@@ -164,6 +164,7 @@
   min-height: 0;
 }
 .workstation-navigator {
+  position: relative;
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);
   min-height: 0;
@@ -406,8 +407,8 @@
 
 .inspection-results {
   position: absolute;
-  inset: auto 7px 7px;
-  max-height: min(76%, 410px);
+  inset: 6px;
+  z-index: 1;
   padding: 7px;
   overflow: auto;
   border: 1px solid #aabed0;

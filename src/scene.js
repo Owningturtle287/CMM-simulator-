@@ -810,7 +810,7 @@ export function createScene(container, onWorkstation, onPartWorkshop) {
     object.matrixAutoUpdate = false;
   });
 
-  let selectedView, probeCenter, cameraMotion, returnPose;
+  let selectedView, probeCenter, cameraMotion, returnPose, clearancePose;
   let position = startingPosition;
   function projection() {
     const { clientWidth: width, clientHeight: height } = container;
@@ -888,7 +888,8 @@ export function createScene(container, onWorkstation, onPartWorkshop) {
   }
   function openWorkstation(done) {
     if (returnPose) return false;
-    returnPose = pose();
+    returnPose = clearancePose ?? pose();
+    clearancePose = null;
     const center = workstation.screen.getWorldPosition(new THREE.Vector3());
     const facing = new THREE.Vector3(0, 0, 1).applyQuaternion(workstation.screen.getWorldQuaternion(new THREE.Quaternion()));
     const zoom = Math.min(camera.top * 2 / 0.326, camera.right * 2 / 0.580) * 0.89;
@@ -995,7 +996,43 @@ export function createScene(container, onWorkstation, onPartWorkshop) {
   resize();
 
   let x, y, z, lastLoaded, lastHeld, lastArtifact, lastDock, lastOpening;
-  let lastClearance;
+  let lastClearance, framedClearance;
+  const teachPanel = document.querySelector('#clearance-teach');
+
+  function keepClearanceInView(machine) {
+    if (!machine.clearanceTeaching) {
+      if (clearancePose && !returnPose && !cameraMotion) moveCamera(clearancePose);
+      clearancePose = framedClearance = null;
+      return;
+    }
+    if (returnPose || cameraMotion || !lastClearance || lastClearance === framedClearance) return;
+    const { left, width, height } = container.getBoundingClientRect();
+    if (!width || !height) return;
+    const reserved = THREE.MathUtils.clamp((teachPanel.getBoundingClientRect().right - left + 8) / width, 0, .55);
+    const verticalRoom = Math.max(.48, 1 - 70 / height);
+    const points = lastClearance.corners.map(point => new THREE.Vector3(...worldPosition(point)));
+    camera.updateMatrixWorld();
+    const visible = clearancePose && points.every(point => {
+      const { x, y } = point.clone().project(camera);
+      return x > 2 * reserved - .98 && x < .98 && Math.abs(y) < verticalRoom;
+    });
+    framedClearance = lastClearance;
+    if (visible) return;
+    clearancePose ??= pose();
+    const center = new THREE.Box3().setFromPoints(points).getCenter(new THREE.Vector3());
+    const right = new THREE.Vector3(1, 0, 0).applyQuaternion(camera.quaternion);
+    const up = new THREE.Vector3(0, 1, 0).applyQuaternion(camera.quaternion);
+    const offsets = points.map(point => point.sub(center));
+    const halfWidth = Math.max(.04, ...offsets.map(point => Math.abs(point.dot(right))));
+    const halfHeight = Math.max(.04, ...offsets.map(point => Math.abs(point.dot(up))));
+    camera.zoom = Math.min(control.maxZoom, camera.right * (1 - reserved) * .8 / halfWidth, camera.top * verticalRoom * .9 / halfHeight);
+    center.addScaledVector(right, -reserved * camera.right / camera.zoom);
+    camera.position.add(center.clone().sub(control.target));
+    control.target.copy(center);
+    camera.updateProjectionMatrix();
+    control.update();
+    dirty = true;
+  }
   let lastTransfer, lastOffset, lastSphereNumber = referenceSphere.number;
   const puckOffset = new THREE.Vector3();
   let shadowPending = true, nextShadow = 0;
@@ -1025,7 +1062,7 @@ export function createScene(container, onWorkstation, onPartWorkshop) {
         if (bridgeMoved) updateCarrier(moving.bridge.position.z);
         moving.carriage.position.x = wx;
         moving.ram.position.y = wy;
-        if (selectedView === 'probe' && !returnPose && !cameraMotion) {
+        if (selectedView === 'probe' && !returnPose && !cameraMotion && !machine.clearanceTeaching) {
           const center = probeFocus();
           const shift = center.clone().sub(probeCenter);
           camera.position.add(shift);
@@ -1062,7 +1099,7 @@ export function createScene(container, onWorkstation, onPartWorkshop) {
       }
       if (lastClearance !== machine.clearancePreview) {
         lastClearance = machine.clearancePreview;
-        clearance.update(lastClearance, worldPosition, .001);
+        clearance.update(lastClearance?.corners, worldPosition, .001, lastClearance?.confirmed);
         dirty = true;
       }
       if (lastArtifact !== part) {
@@ -1088,6 +1125,7 @@ export function createScene(container, onWorkstation, onPartWorkshop) {
       }
       animateCamera(now);
       control.update();
+      keepClearanceInView(machine);
       if (webGL && shadowPending && (!moved || now >= nextShadow)) {
         webGL.shadowMap.needsUpdate = dirty = true;
         shadowPending = false;

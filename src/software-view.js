@@ -194,6 +194,7 @@ export function createSoftwareView({ floorY = -0.704, gridSize = 8, gridDivision
     ctx.drawImage(backdrop, 0, 0, width, height);
 
     const surfaces = [];
+    const overlays = [];
     const solids = [];
     const decals = [];
     scene.traverseVisible(mesh => {
@@ -201,8 +202,8 @@ export function createSoftwareView({ floorY = -0.704, gridSize = 8, gridDivision
       const { geometry, material, matrixWorld } = mesh;
       if (geometry.type === 'PlaneGeometry' && !material.transparent) return;
       let entry = projected.get(mesh);
-      if (!entry || entry.revision !== cameraRevision || !entry.matrix.equals(matrixWorld)) {
-        entry = { revision: cameraRevision, matrix: matrixWorld.clone(), faces: [] };
+      if (!entry || entry.revision !== cameraRevision || !entry.matrix.equals(matrixWorld) || entry.material !== material) {
+        entry = { revision: cameraRevision, matrix: matrixWorld.clone(), material, faces: [] };
         projected.set(mesh, entry);
         if (geometry.type === 'SphereGeometry') {
           const center = new Vector3().setFromMatrixPosition(matrixWorld);
@@ -238,11 +239,12 @@ export function createSoftwareView({ floorY = -0.704, gridSize = 8, gridDivision
             const depth = face.reduce((sum, p) => sum + p.depth, 0) / face.length;
             entry.faces.push({ face, normal, material, depth });
           }
-          if (!material.transparent && entry.faces.length) entry.solid = { mesh, bounds };
+          if (!material.transparent && material.depthTest && entry.faces.length) entry.solid = { mesh, bounds };
         }
       }
       if (entry.solid) solids.push(entry.solid);
       if (material.transparent) decals.push(...entry.faces);
+      else if (!material.depthTest) overlays.push(...entry.faces);
       else surfaces.push(...entry.faces);
     });
     surfaces.sort((a, b) => b.depth - a.depth);
@@ -264,6 +266,7 @@ export function createSoftwareView({ floorY = -0.704, gridSize = 8, gridDivision
         drawDecal(ctx, material.map.image, face);
       }
     }
+    for (const surface of overlays) drawFace(ctx, surface, patterns);
   }
 
   return {

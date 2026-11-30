@@ -1,6 +1,6 @@
 import { alignedPoint } from './alignment.js';
 import { formatInches, millimetersPerInch } from './calibration.js';
-import { boxCorners, boxFrame, cadClearanceBox, clearanceIssue, clearanceOrder, planClearance, savedBox, teachPlane, testClearancePlane } from './clearance-box.js';
+import { boxFrame, cadClearanceBox, clearanceIssue, clearanceOrder, planClearance, previewClearanceBox, savedBox, teachPlane, testClearancePlane } from './clearance-box.js';
 import { icon } from './icons.js';
 
 export function clearanceLayout() {
@@ -21,9 +21,9 @@ export function clearanceLayout() {
         </div>
         <div class="cp-box-fields">
           <fieldset><legend>Positive faces (in)</legend>${inputs('+')}</fieldset>
-          <div class="cp-box-icon" aria-hidden="true">${icon('clearanceSettings')}</div>
           <fieldset><legend>Negative faces (in)</legend>${inputs('-')}</fieldset>
         </div>
+        <p class="cp-preview-key" id="cp-preview-key" hidden>Light blue marks estimated faces.</p>
         <div class="cp-commands">
           <button type="button" id="cp-teach">Teach with I-POS</button>
           <label>Test face<select id="cp-test-face" aria-label="Test face">${clearanceOrder.map(key => `<option>${key}</option>`).join('')}</select></label>
@@ -42,6 +42,7 @@ export function clearanceTeachLayout() {
   return `<aside class="clearance-teach" aria-label="Clearance plane teaching" id="clearance-teach" hidden>
     <div class="cp-teach-head"><b>Clearance Plane</b><output id="cp-progress"></output></div>
     <p id="cp-instruction" role="status"></p>
+    <p class="cp-preview-key" id="cp-teach-key">Light blue marks estimated faces.</p>
     <output id="cp-position" aria-label="Live coordinates in the selected alignment"></output>
     <div><button id="cp-review" type="button">Review</button><button id="cp-cancel-teach" type="button">Cancel</button></div>
   </aside>`;
@@ -59,11 +60,16 @@ export function setupClearance(machine, apply, viewMachine, returnToWorkstation,
   const write = (node, text) => { if (node.textContent !== text) node.textContent = text; };
   const blank = (alignment) => ({ alignment, planes: {} });
 
-  function preview() {
-    const corners = savedBox(draft) && (draft.alignment === 'machine' || frame()) ? boxCorners(draft, frame()) : null;
-    if (session || machine.plan?.clearanceTest) machine.clearancePreview = corners;
+  function draftPreview(position, nextFace, activeFrame = frame()) {
+    const margin = get('margin').valueAsNumber;
+    return previewClearanceBox(draft, activeFrame, machine.part,
+      (Number.isFinite(margin) && margin >= 0 ? margin : .4) * millimetersPerInch, position, nextFace);
+  }
+
+  function refreshPreview() {
+    const preview = draftPreview();
+    get('preview-key').hidden = !preview || preview.confirmed.length === clearanceOrder.length;
     previewChanged();
-    return corners;
   }
   function refresh(note = '') {
     get('alignment').value = draft.alignment;
@@ -71,7 +77,7 @@ export function setupClearance(machine, apply, viewMachine, returnToWorkstation,
       input.value = Number.isFinite(draft.planes[key]) ? formatInches(draft.planes[key]) : '';
     }
     write(get('status'), note || problem() || 'The box encloses the workpiece.');
-    preview();
+    refreshPreview();
   }
 
   for (const [key, input] of Object.entries(inputs)) {
@@ -79,13 +85,14 @@ export function setupClearance(machine, apply, viewMachine, returnToWorkstation,
     input.addEventListener('input', () => {
       draft.planes[key] = input.valueAsNumber * millimetersPerInch;
       write(get('status'), problem() || 'The box encloses the workpiece.');
-      preview();
+      refreshPreview();
     });
   }
   get('alignment').addEventListener('change', () => {
     draft = blank(get('alignment').value);
     refresh('Enter new values in the selected alignment.');
   });
+  get('margin').addEventListener('input', refreshPreview);
   get('cad').addEventListener('click', () => {
     const next = cadClearanceBox(machine.part, draft.alignment, frame(), get('margin').valueAsNumber * millimetersPerInch);
     if (!next) return write(get('status'), 'Select a valid alignment and enter a nonnegative CAD offset.');
@@ -105,6 +112,8 @@ export function setupClearance(machine, apply, viewMachine, returnToWorkstation,
     dialog.close();
     await viewMachine();
     if (!session) return;
+    session.anchor = machine.tipPosition;
+    machine.clearanceTeaching = true;
     hud.hidden = false;
     update();
   });
@@ -115,6 +124,7 @@ export function setupClearance(machine, apply, viewMachine, returnToWorkstation,
     session = null;
     beforeTeach = null;
     hud.hidden = true;
+    machine.clearanceTeaching = false;
     machine.clearancePreview = null;
     await returnToWorkstation();
     if (!dialog.open) {
@@ -130,7 +140,9 @@ export function setupClearance(machine, apply, viewMachine, returnToWorkstation,
       if (!machine.plan?.clearanceTest) machine.clearancePreview = null;
       return;
     }
+    if (hud.hidden) return;
     if (session.part !== machine.part) {
+      machine.clearancePreview = null;
       write(get('instruction'), 'The workpiece changed. Cancel teaching to start again.');
       return;
     }
@@ -139,7 +151,15 @@ export function setupClearance(machine, apply, viewMachine, returnToWorkstation,
     const corner = index < 3 ? 'Top rear right' : 'Bottom front left';
     write(get('progress'), `${index} / 6`);
     write(get('instruction'), key ? `${corner} · Press right I-POS for ${key}.` : 'Six faces captured. Review the box and press OK to save.');
-    const position = alignedPoint(machine.tipPosition, session.frame);
+    const tip = machine.tipPosition;
+    if (session.index !== session.previewIndex || ['x','y','z'].some(axis => tip[axis] !== session.lastTip?.[axis])) {
+      const moved = ['x','y','z'].some(axis => tip[axis] !== session.anchor[axis]);
+      machine.clearancePreview = draftPreview(moved ? tip : null, clearanceOrder[index], session.frame);
+      session.lastTip = tip;
+      session.previewIndex = index;
+    }
+    get('teach-key').hidden = index === clearanceOrder.length;
+    const position = alignedPoint(tip, session.frame);
     write(get('position'), ['x','y','z'].map(axis => `${axis.toUpperCase()} ${formatInches(position[axis])}`).join('  '));
   }
 
@@ -148,7 +168,7 @@ export function setupClearance(machine, apply, viewMachine, returnToWorkstation,
     if (issue) return write(get('status'), issue);
     if (!testClearancePlane(machine, draft, frame(), get('test-face').value)) return write(get('status'), machine.message);
     machine.plan.clearanceTest = true;
-    preview();
+    machine.clearancePreview = draftPreview();
     dialog.close();
     viewMachine();
   });
@@ -181,6 +201,7 @@ export function setupClearance(machine, apply, viewMachine, returnToWorkstation,
     },
     capture() {
       if (!session) return undefined;
+      if (hud.hidden) return false;
       if (session.index >= clearanceOrder.length) return machine.report('Six faces captured. Review the clearance box.');
       if (session.part !== machine.part || !machine.drives || machine.stopped || machine.fault ||
           machine.plan || !machine.loaded || machine.workContact) {
@@ -189,13 +210,12 @@ export function setupClearance(machine, apply, viewMachine, returnToWorkstation,
       const key = clearanceOrder[session.index];
       draft = teachPlane(draft, session.frame, machine.tipPosition, session.index++);
       machine.report(`Clearance ${key} recorded.`);
-      preview();
+      if (session.index === 3) session.anchor = machine.tipPosition;
       update();
       return true;
     },
     preview() {
-      if (!dialog.open || !savedBox(draft) || (draft.alignment === 'base' && !frame())) return null;
-      return boxCorners(draft, frame());
+      return dialog.open ? draftPreview() : null;
     },
     get openForPreview() { return dialog.open; },
     reset(current) {
@@ -204,6 +224,7 @@ export function setupClearance(machine, apply, viewMachine, returnToWorkstation,
         session = null;
         beforeTeach = null;
         hud.hidden = true;
+        machine.clearanceTeaching = false;
         machine.clearancePreview = null;
       }
     },

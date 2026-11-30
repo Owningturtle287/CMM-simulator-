@@ -72,6 +72,34 @@ export function cadClearanceBox(part, alignment, frame, margin) {
   return { alignment, planes };
 }
 
+export function previewClearanceBox(box, frame, part, margin, position, nextFace) {
+  if (box.alignment === 'base' && !frame) return null;
+  const reference = part ? cadClearanceBox(part, box.alignment, frame, margin)?.planes :
+    { '-X': 0, '+X': travel.x, '-Y': 0, '+Y': travel.y, '-Z': 0, '+Z': travel.z };
+  if (!reference) return null;
+  const confirmed = clearanceOrder.filter(key => Number.isFinite(box.planes[key]));
+  const planes = { ...reference };
+  const live = position && nextFace ? alignedPoint(position, frame) : null;
+  if (live) {
+    for (const key of clearanceOrder.filter(key => key[0] === nextFace[0])) {
+      planes[key] = live[key[1].toLowerCase()];
+    }
+  }
+  for (const key of confirmed) planes[key] = box.planes[key];
+  for (const axis of ['X', 'Y', 'Z']) {
+    const upper = '+' + axis, lower = '-' + axis;
+    if (confirmed.includes(upper) && confirmed.includes(lower)) continue;
+    // Keep an estimated face on the correct side during typing or probing.
+    if (planes[upper] > planes[lower]) continue;
+    if (confirmed.includes(upper) || (!confirmed.includes(lower) && nextFace?.startsWith('+'))) {
+      planes[lower] = Math.min(reference[lower], planes[upper] - 2);
+    } else {
+      planes[upper] = Math.max(reference[upper], planes[lower] + 2);
+    }
+  }
+  return { corners: boxCorners({ planes }, frame), confirmed };
+}
+
 export function clearanceIssue(box, frame, part) {
   if (!part) return 'Place a workpiece on the granite.';
   if (box?.alignment === 'base' && !frame) return 'Set the Base Alignment or select the Machine frame.';

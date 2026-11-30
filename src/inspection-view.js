@@ -36,7 +36,7 @@ export function createInspectionView(container, selectFeature) {
   const fitted = new THREE.Group();
   scene.add(arrows.group,fitted);
   let lastFeatures,lastSelected;
-  let hasData = false, hasClearance = false, framingPart, frameKey;
+  let hasData = false, framingPart, frameKey;
   let part,
     view = 'iso',
     span = 0.19;
@@ -121,13 +121,15 @@ export function createInspectionView(container, selectFeature) {
   }
   function frameWorkspace(plan, frame, corners) {
     const origin = frame ?? {x:0,y:0,z:0};
-    const bounds = new THREE.Box3().expandByPoint(convert(origin));
+    const bounds = new THREE.Box3();
     const points = plan.surfacePoints ?? [];
-    if (frame || points.length) {
+    if (corners) {
+      for (const corner of corners) bounds.expandByPoint(convert(corner));
+    } else {
+      bounds.expandByPoint(convert(origin));
       for (const point of points) bounds.expandByPoint(convert(point));
-      if (!points.length && part) bounds.expandByPoint(convert({x:part.x,y:part.y,z:part.top}));
+      if (frame && !points.length && part) bounds.expandByPoint(convert({x:part.x,y:part.y,z:part.top}));
     }
-    for (const corner of corners ?? []) bounds.expandByPoint(convert(corner));
     span = Math.max(.035,bounds.getSize(new THREE.Vector3()).length()*.65);
     bounds.getCenter(datum);
     arrows.update(convert(origin), frameBasis(frame).map(direction => convert(direction).normalize()),
@@ -135,7 +137,7 @@ export function createInspectionView(container, selectFeature) {
     size();
     setView(view);
   }
-  let latestPlan, latestFrame, latestCorners;
+  let latestPlan, latestFrame, latestCorners, clearanceBounds;
   function update({ plan, selected, run, showClearance, machine, previewClearance, editingClearance }) {
     part = machine.part;
     const frame=planFrame(plan,part);
@@ -143,18 +145,19 @@ export function createInspectionView(container, selectFeature) {
     latestPlan=plan;
     latestFrame=frame;
     const points=plan.surfacePoints??[];
-    let corners=previewClearance;
+    let corners=previewClearance?.corners;
     if (part && showClearance && !editingClearance) {
       const route=planClearance(plan,machine);
       corners=route.corners;
       if (!corners && route.height != null) corners=boxCorners(cadClearanceBox(part,'machine',null,plan.clearance),null);
     }
     latestCorners=corners;
-    if (framingPart!==part || key!==frameKey || hasData!==Boolean(points.length) || hasClearance!==Boolean(corners)) {
+    const boundsKey = corners ? JSON.stringify(corners) : null;
+    if (framingPart!==part || key!==frameKey || hasData!==Boolean(points.length) || clearanceBounds!==boundsKey) {
       framingPart=part;
       frameKey=key;
       hasData=Boolean(points.length);
-      hasClearance=Boolean(corners);
+      clearanceBounds=boundsKey;
       frameWorkspace(plan,frame,corners);
     }
     if (lastFeatures!==plan.measuredFeatures || lastSelected!==selected) {
@@ -174,7 +177,7 @@ export function createInspectionView(container, selectFeature) {
       marker.material.color.set(i < (run?.samples.length ?? 0) ? 0x8ddbff : t.feature === 'Point' ? 0x7951bf : 0x007d8a);
       marker.scale.setScalar(selected === marker.userData.feature ? 1.35 : 1);
     }
-    clearance.update(corners,point=>convert(point).toArray());
+    clearance.update(corners, point => convert(point).toArray(), Math.max(.00018, span * .007), previewClearance?.confirmed);
     const tip=machine.tipPosition;
     probe.visible=Boolean(part && run?.state==='running' && tip.z<part.top+110);
     if (probe.visible) probe.position.copy(convert(tip));
