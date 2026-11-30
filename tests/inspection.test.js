@@ -2,7 +2,7 @@ import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
 import { Machine, masterStylus } from '../src/machine.js';
 import { defaultPlan, inspectionBlocker, inspectionResults, runInspection, savedPlan } from '../src/inspection.js';
-import { newPart, newBody, placePart } from '../src/part-model.js';
+import { borePositions, buildPart, faceCoordinates, holeFits, newPart, newBody, placePart, prismDatum } from '../src/part-model.js';
 import { alignedPoint, alignmentFrame, defaultAlignment, manualAlignmentFromPoints } from '../src/alignment.js';
 
 const workpiece = {x:450,y:655,top:82};
@@ -113,4 +113,44 @@ test('machined holes affect the real contact surface and mating adds a solid', (
   const built=placePart(part,450,655);
   assert.equal(built.top,82);
   assert.equal(built.group.children.length,2);
+});
+
+test('a skipped linear pattern cuts stepped blind holes at the remaining positions', () => {
+  const design = newPart();
+  const body = design.bodies[0];
+  const hole = {face:'top',u:-24,v:0,diameter:8,depth:18,through:false,
+    counterbore:{diameter:14,depth:5},pattern:{type:'linear',count:3,stepU:24,stepV:0,skip:[2]}};
+  assert.equal(holeFits(body,hole),true);
+  assert.equal(holeFits(body,{...hole,depth:38}),false);
+  assert.equal(holeFits(body,{...hole,counterbore:{diameter:7,depth:5}}),false);
+  body.holes.push(hole);
+  const piece=placePart(design,450,655);
+  assert.equal(piece.heightAt(426,655),20);
+  assert.equal(piece.heightAt(431,655),33);
+  assert.equal(piece.heightAt(450,655),38);
+  assert.equal(piece.heightAt(474,655),20);
+});
+
+test('a polar array divides a full circle and preserves skipped positions', () => {
+  const hole = {face:'top',u:0,v:0,diameter:5,depth:10,through:true,
+    pattern:{type:'polar',count:4,radius:15,angle:0,sweep:360,skip:[3]}};
+  assert.deepEqual(borePositions(hole,true).map(p=>[Math.round(p.u),Math.round(p.v),p.skipped]),[
+    [15,0,false],[0,15,false],[-15,0,true],[-0,-15,false],
+  ]);
+  const design=newPart();
+  design.bodies[0].holes.push(hole);
+  const piece=placePart(design,450,655);
+  assert.equal(piece.heightAt(465,655),null);
+  assert.equal(piece.heightAt(435,655),38);
+});
+
+test('prism stock has a back-left corner at the datum and top face offsets use it', () => {
+  for (const type of ['box','hex','triangle']) {
+    const stock = newBody(type);
+    const model = buildPart({name:'Datum',bodies:[stock]});
+    const vertex = prismDatum(stock).add(model.children[0].position);
+    assert.equal(vertex.length(),0);
+  }
+  const coordinates = faceCoordinates(newBody('box'),'top',true);
+  assert.deepEqual(coordinates,{u:-51,v:38,direction:-1});
 });

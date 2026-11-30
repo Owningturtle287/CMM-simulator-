@@ -136,25 +136,150 @@ export function faceAt(body, point) {
   return null;
 }
 
+export const maxPatternCount = 24;
+export const maxBodyBores = 48;
+
+export function prismDatum(body) {
+  if (body.type === 'box') return vector(-body.size.width / 2, -body.size.height / 2, -body.size.depth / 2);
+  const sides = shapes[body.type].sides;
+  if (!sides) return null;
+  const r = body.size.diameter / 2;
+  const corners = Array.from({ length: sides }, (_, i) =>
+    vector(r * Math.sin((i * turn) / sides), -body.size.height / 2, r * Math.cos((i * turn) / sides)),
+  );
+  return corners.sort((a, b) => (Math.abs(a.z - b.z) < 1e-7 ? a.x - b.x : a.z - b.z))[0];
+}
+
+export function faceCoordinates(body, face, origin) {
+  const corner = origin ? prismDatum(body) : null;
+  if (!corner || face === 'wall') return { u: 0, v: 0, direction: 1 };
+  const basis = partFace(body, face);
+  const offset = corner.sub(basis.point);
+  return { u: offset.dot(basis.u), v: offset.dot(basis.v), direction: face === 'top' ? -1 : 1 };
+}
+
+function patternValid(pattern) {
+  if (!pattern) return true;
+  const { count, skip, type } = pattern;
+  if (
+    !Number.isInteger(count) ||
+    count < 2 ||
+    count > maxPatternCount ||
+    !Array.isArray(skip) ||
+    skip.length >= count ||
+    new Set(skip).size !== skip.length ||
+    !skip.every((index) => Number.isInteger(index) && index >= 1 && index <= count)
+  )
+    return false;
+  if (type === 'linear')
+    return (
+      Number.isFinite(pattern.stepU) &&
+      Number.isFinite(pattern.stepV) &&
+      Math.hypot(pattern.stepU, pattern.stepV) > 0.05
+    );
+  return (
+    type === 'polar' &&
+    [pattern.radius, pattern.angle, pattern.sweep].every(Number.isFinite) &&
+    pattern.radius > 0.05 &&
+    Math.abs(pattern.sweep) > 0.001 &&
+    Math.abs(pattern.sweep) <= 360
+  );
+}
+
+export function borePositions(hole, showSkipped = false) {
+  const pattern = hole.pattern;
+  if (!pattern) return [{ ...hole, index: 1, skipped: false }];
+  if (!patternValid(pattern)) return [];
+  const { count, skip } = pattern;
+  return Array.from({ length: count }, (_, i) => {
+    let du, dv;
+    if (pattern.type === 'linear') {
+      du = i * pattern.stepU;
+      dv = i * pattern.stepV;
+    } else {
+      const divisions = Math.abs(pattern.sweep) === 360 ? count : count - 1;
+      const theta = ((pattern.angle + (i * pattern.sweep) / divisions) * Math.PI) / 180;
+      du = pattern.radius * Math.cos(theta);
+      dv = pattern.radius * Math.sin(theta);
+    }
+    return { ...hole, index: i + 1, u: hole.u + du, v: hole.v + dv, skipped: skip.includes(i + 1) };
+  }).filter((bore) => showSkipped || !bore.skipped);
+}
+
+function boreDepthLimit(body, surface) {
+  const point = surface.point;
+  const direction = surface.n.clone().negate();
+  let limit = Infinity;
+  for (const face of partFaces(body)) {
+    if (face === 'wall') continue;
+    const plane = partFace(body, face);
+    const component = plane.n.dot(direction);
+    if (component > 1e-9) limit = Math.min(limit, plane.point.sub(point).dot(plane.n) / component);
+  }
+  if (partFaces(body).includes('wall')) {
+    const radius = radiusAt(body, point.y);
+    const slope = body.type === 'cone' ? (body.size.tip - body.size.diameter) / (2 * body.size.height) : 0;
+    const dr = direction.y * slope;
+    const a = direction.x ** 2 + direction.z ** 2 - dr ** 2;
+    const b = 2 * (direction.x * point.x + direction.z * point.z - radius * dr);
+    const c = point.x ** 2 + point.z ** 2 - radius ** 2;
+    const roots =
+      Math.abs(a) < 1e-9
+        ? [-c / b]
+        : [(-b - Math.sqrt(b * b - 4 * a * c)) / (2 * a), (-b + Math.sqrt(b * b - 4 * a * c)) / (2 * a)];
+    for (const t of roots) if (t > 0.025) limit = Math.min(limit, t);
+  }
+  return limit;
+}
+
+function singleBoreFits(body, bore) {
+  const surface = partFace(body, bore.face, bore.u, bore.v);
+  const { maxU, maxV, round, radius } = surface;
+  const r = (bore.counterbore?.diameter ?? bore.diameter) / 2 + 0.05;
+  const availableDepth = boreDepthLimit(body, surface);
+  if (
+    (!bore.through && bore.depth >= availableDepth - 0.05) ||
+    (bore.counterbore && bore.counterbore.depth >= availableDepth - 0.05)
+  )
+    return false;
+  if (bore.face === 'wall')
+    return Math.abs(bore.v) + r < maxV && r < radius && Math.abs(bore.u) <= radius * Math.PI;
+  if (round !== undefined) {
+    const edge = round * (shapes[body.type].sides ? Math.cos(Math.PI / shapes[body.type].sides) : 1);
+    return Math.hypot(bore.u, bore.v) + r < edge;
+  }
+  return Math.abs(bore.u) + r < maxU && Math.abs(bore.v) + r < maxV;
+}
+
 export function holeFits(body, hole) {
   if (
     !partFaces(body).includes(hole.face) ||
     ![hole.u, hole.v, hole.diameter, hole.depth].every(Number.isFinite) ||
     hole.diameter < 0.6 ||
     hole.depth < 0.5 ||
-    hole.depth > 900
+    hole.depth > 900 ||
+    !patternValid(hole.pattern)
   )
     return false;
-  const { maxU, maxV, round, radius } = partFace(body, hole.face, hole.u, hole.v);
-  const r = hole.diameter / 2 + 0.05;
-  if (hole.face === 'wall') {
-    return Math.abs(hole.v) + r < maxV && r < radius && Math.abs(hole.u) <= radius * Math.PI;
-  }
-  if (round !== undefined) {
-    const edge = round * (shapes[body.type].sides ? Math.cos(Math.PI / shapes[body.type].sides) : 1);
-    return Math.hypot(hole.u, hole.v) + r < edge;
-  }
-  return Math.abs(hole.u) + r < maxU && Math.abs(hole.v) + r < maxV;
+  const cb = hole.counterbore;
+  if (
+    cb &&
+    (!Number.isFinite(cb.diameter) ||
+      !Number.isFinite(cb.depth) ||
+      cb.diameter <= hole.diameter ||
+      cb.depth < 0.5 ||
+      (!hole.through && cb.depth >= hole.depth))
+  )
+    return false;
+  const bores = borePositions(hole);
+  const diameter = cb?.diameter ?? hole.diameter;
+  return bores.every(
+    (bore, i) =>
+      singleBoreFits(body, bore) &&
+      bores
+        .slice(0, i)
+        .every((previous) => Math.hypot(bore.u - previous.u, bore.v - previous.v) > diameter + 0.05),
+  );
 }
 
 function primitive(body) {
@@ -174,22 +299,24 @@ evaluator.useGroups = false;
 
 function solid(body) {
   let geometry = primitive(body);
-  for (const hole of body.holes) {
-    const surface = partFace(body, hole.face, hole.u, hole.v);
-    const reach = hole.through ? 1000 : hole.depth;
-    const protrusion = hole.face === 'wall' ? Math.max(2, hole.diameter / 2) : 2;
-    const cutter = new Brush(
-      new THREE.CylinderGeometry(hole.diameter / 2, hole.diameter / 2, reach + protrusion, 40),
-    );
-    cutter.quaternion.setFromUnitVectors(vector(0, 1, 0), surface.n);
-    cutter.position.copy(surface.point).addScaledVector(surface.n, (protrusion - reach) / 2);
-    cutter.updateMatrixWorld();
-    const stock = new Brush(geometry);
-    stock.updateMatrixWorld();
-    geometry = evaluator.evaluate(stock, cutter, SUBTRACTION).geometry;
-    stock.geometry.dispose();
-    cutter.geometry.dispose();
+  for (const bore of body.holes.flatMap((hole) => borePositions(hole))) {
+    const surface = partFace(body, bore.face, bore.u, bore.v);
+    const cuts = [{ diameter: bore.diameter, depth: bore.through ? 1300 : bore.depth }];
+    if (bore.counterbore) cuts.push(bore.counterbore);
+    for (const { diameter, depth } of cuts) {
+      const protrusion = bore.face === 'wall' ? Math.max(2, diameter / 2) : 2;
+      const cutter = new Brush(new THREE.CylinderGeometry(diameter / 2, diameter / 2, depth + protrusion, 40));
+      cutter.quaternion.setFromUnitVectors(vector(0, 1, 0), surface.n);
+      cutter.position.copy(surface.point).addScaledVector(surface.n, (protrusion - depth) / 2);
+      cutter.updateMatrixWorld();
+      const stock = new Brush(geometry);
+      stock.updateMatrixWorld();
+      geometry = evaluator.evaluate(stock, cutter, SUBTRACTION).geometry;
+      stock.geometry.dispose();
+      cutter.geometry.dispose();
+    }
   }
+  if (body.holes.length) geometry.userData.renderTriangles = true;
   return geometry;
 }
 
@@ -201,6 +328,10 @@ export function buildPart(design) {
     mesh.castShadow = mesh.receiveShadow = true;
     mesh.userData.body = index;
     const mate = body.mate;
+    if (!mate) {
+      const datum = prismDatum(body);
+      if (datum) mesh.position.copy(datum).negate();
+    }
     if (mate) {
       const base = group.children[mate.parent];
       const target = partFace(design.bodies[mate.parent], mate.face, mate.u, mate.v);
@@ -281,7 +412,7 @@ export function validPart(input) {
       ) &&
       (body.type !== 'cone' || body.size.tip <= body.size.diameter) &&
       Array.isArray(body.holes) &&
-      body.holes.length <= 20 &&
+      body.holes.reduce((count, hole) => count + borePositions(hole).length, 0) <= maxBodyBores &&
       body.holes.every((hole) => holeFits(body, hole)) &&
       (!index
         ? !body.mate

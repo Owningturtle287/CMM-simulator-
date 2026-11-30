@@ -40,6 +40,20 @@ function facesFor(mesh) {
   if (!shapes.has(geometry)) {
     const data = geometry.parameters;
     if (geometry.userData.canvasFaces) shapes.set(geometry, geometry.userData.canvasFaces);
+    else if (geometry.userData.renderTriangles) {
+      const positions = geometry.getAttribute('position');
+      const count = geometry.index?.count ?? positions.count;
+      const faces = [];
+      for (let i = 0; i < count; i += 3) {
+        const points = [];
+        for (let k = i; k < i + 3; k++) {
+          const j = geometry.index ? geometry.index.getX(k) : k;
+          points.push(vertex(positions.getX(j), positions.getY(j), positions.getZ(j)));
+        }
+        faces.push(points);
+      }
+      shapes.set(geometry, faces);
+    }
     else if (geometry.type === 'CylinderGeometry') shapes.set(geometry, cylinderShape(data));
     else if (geometry.type === 'PlaneGeometry') {
       const x = data.width / 2, y = data.height / 2;
@@ -106,7 +120,7 @@ function drawFace(ctx, surface, patterns) {
   ctx.stroke();
 }
 
-export function createSoftwareView({ floorY = -0.704, gridSize = 8, gridDivisions = 16, contactShadow = true } = {}) {
+export function createSoftwareView({ floorY = -0.704, gridSize = 8, gridDivisions = 16, contactShadow = true, gridVisible = true } = {}) {
   const domElement = document.createElement('canvas');
   const ctx = domElement.getContext('2d', { alpha: false });
   if (!ctx) throw Error('No canvas graphics context is available.');
@@ -133,20 +147,22 @@ export function createSoftwareView({ floorY = -0.704, gridSize = 8, gridDivision
     ctx.fillStyle = background;
     ctx.fillRect(0, 0, width, height);
 
-    ctx.lineWidth = 0.7;
-    ctx.strokeStyle = 'rgba(124,146,164,0.25)';
-    ctx.beginPath();
-    const half = gridSize / 2;
-    for (let i = 0; i <= gridDivisions; i++) {
-      const at = i * gridSize / gridDivisions - half;
-      const a = world(at, floorY + 0.001, -half), b = world(at, floorY + 0.001, half);
-      const c = world(-half, floorY + 0.001, at), d = world(half, floorY + 0.001, at);
-      ctx.moveTo(a.x, a.y);
-      ctx.lineTo(b.x, b.y);
-      ctx.moveTo(c.x, c.y);
-      ctx.lineTo(d.x, d.y);
+    if (gridVisible) {
+      ctx.lineWidth = 0.7;
+      ctx.strokeStyle = 'rgba(124,146,164,0.25)';
+      ctx.beginPath();
+      const half = gridSize / 2;
+      for (let i = 0; i <= gridDivisions; i++) {
+        const at = i * gridSize / gridDivisions - half;
+        const a = world(at, floorY + 0.001, -half), b = world(at, floorY + 0.001, half);
+        const c = world(-half, floorY + 0.001, at), d = world(half, floorY + 0.001, at);
+        ctx.moveTo(a.x, a.y);
+        ctx.lineTo(b.x, b.y);
+        ctx.moveTo(c.x, c.y);
+        ctx.lineTo(d.x, d.y);
+      }
+      ctx.stroke();
     }
-    ctx.stroke();
     if (!contactShadow) return;
     for (let i = 11; i > 0; i--) {
       const edge = i * 0.018;
@@ -261,6 +277,7 @@ export function createSoftwareView({ floorY = -0.704, gridSize = 8, gridDivision
       backdrop.height = domElement.height;
       resetView = true;
     },
+    setGridVisible(visible) { gridVisible = visible; resetView = true; },
     render,
   };
 }
