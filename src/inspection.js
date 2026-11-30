@@ -4,12 +4,13 @@ import { alignedPoint, defaultAlignment, planFrame, savedAlignment } from './ali
 import { clearanceLimits, planClearance, savedBox } from './clearance-box.js';
 import { savedDatums, stockTargets } from './datum-features.js';
 import { restoreMeasuredFeatures } from './measured-features.js';
+import { restoreCharacteristics } from './characteristics.js';
 
 export const heightTolerance = .05;
 
 export const defaultPlan = () => ({
   name: 'Untitled measurement plan', alignment: defaultAlignment(), clearance: null, clearanceBox: null,
-  features: { point: false, plane: false }, checks: { height: false, variation: false },
+  features: { point: false, plane: false }, checks: { height: false, variation: false }, characteristics: [],
 });
 
 export function savedPlan(data) {
@@ -32,6 +33,7 @@ export function savedPlan(data) {
     if (points.length) plan.surfacePoints = points;
   }
   restoreMeasuredFeatures(plan,data.measuredFeatures);
+  plan.characteristics = restoreCharacteristics(data.characteristics);
   return plan;
 }
 

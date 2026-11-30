@@ -1,5 +1,5 @@
 import { alignmentAxes, alignmentFields, datumAlignment, alignmentReferences, availableAlignmentReferences,
-  defaultAlignment, manualAlignmentFromPoints, savedAlignment } from './alignment.js';
+  defaultAlignment, manualAlignmentFromPoints, savedAlignment, suggestedAlignmentAxes } from './alignment.js';
 import { icon } from './icons.js';
 import { datumTypes, fitDatum, sameFixture } from './datum-features.js';
 import { formatInches } from './calibration.js';
@@ -90,6 +90,7 @@ export function setupBaseAlignment(machine, apply, viewMachine) {
   const execute = get('execute').querySelector('span');
   const instruction = 'Touch the part top to capture two points. Touch the origin first, then a point along +X. Reopen Base Alignment to apply them.';
   let plan, draft, capture, datumDraft = [];
+  const manualAxes = new Set();
   const fits = () => [...datumDraft, ...measuredDatums(plan)].filter(datum => sameFixture(datum.fixture, machine.part));
   const touches = () => (plan.surfacePoints ?? []).filter(point => sameFixture(point.fixture, machine.part));
   const referenceFrame = () => datumAlignment(draft, plan.features, machine.part, fits());
@@ -144,11 +145,23 @@ export function setupBaseAlignment(machine, apply, viewMachine) {
     const id = get('fit-library').value;
     if (!id) return;
     datumDraft = datumDraft.filter(datum => datum.id !== id);
-    for (const field of datums) if (draft[field] === id) draft[field] = '';
+    for (const field of datums) if (draft[field] === id) {
+      draft[field] = '';
+      manualAxes.delete(field + 'Axis');
+    }
     populateFits();
     populate();
     feedback('Datum removed.');
   });
+
+  function fillAxes() {
+    const choices = { ...draft };
+    for (const axis of ['spatialAxis', 'planarAxis']) if (!manualAxes.has(axis)) choices[axis] = '';
+    const suggested = suggestedAlignmentAxes(choices, plan.features, machine.part, fits());
+    for (const [axis, value] of Object.entries(suggested)) {
+      if (!manualAxes.has(axis)) get(axis).value = draft[axis] = value;
+    }
+  }
 
   function populate() {
     for (const field of datums) {
@@ -157,6 +170,7 @@ export function setupBaseAlignment(machine, apply, viewMachine) {
     }
     for (const key of textFields) get(key).value = draft[key];
     for (const key of preferences) get(key).checked = draft[key];
+    fillAxes();
   }
 
   function feedback(message = '') {
@@ -186,6 +200,13 @@ export function setupBaseAlignment(machine, apply, viewMachine) {
       if (key !== 'name' && key !== 'comment') {
         draft.preset = false;
         draft.measured = null;
+        if (key.endsWith('Axis')) {
+          if (draft[key]) manualAxes.add(key);
+          else manualAxes.delete(key);
+        } else if (key === 'spatial' || key === 'planar') {
+          manualAxes.delete(key + 'Axis');
+        }
+        fillAxes();
       }
       feedback();
     });
@@ -216,6 +237,7 @@ export function setupBaseAlignment(machine, apply, viewMachine) {
   });
   get('reset').addEventListener('click', () => {
     draft = defaultAlignment();
+    manualAxes.clear();
     capture = null;
     populate();
     feedback('Alignment draft reset.');
@@ -263,6 +285,8 @@ export function setupBaseAlignment(machine, apply, viewMachine) {
       plan = current;
       if (capture?.plan !== current) capture = null;
       draft = capture ? capture.draft : savedAlignment(current.alignment);
+      manualAxes.clear();
+      for (const axis of ['spatialAxis', 'planarAxis']) if (draft[axis]) manualAxes.add(axis);
       datumDraft = capture ? capture.datums : structuredClone(current.datums ?? []);
       if (!draft.name) draft.name = current.name.trim();
       populate();

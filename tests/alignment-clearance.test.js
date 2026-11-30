@@ -94,7 +94,7 @@ test('CAD clearance encloses the stock and governs both the inspection and selec
   assert.equal(clearanceBox.planes['-Z'], 0);
   assert.equal(clearanceBox.planes['+Z'], origin.z + 17);
   assert.equal(clearanceIssue(clearanceBox, frame, machine.part), '');
-  assert.match(clearanceIssue({ ...clearanceBox, planes: { ...clearanceBox.planes, '+X': 5 } }, frame, machine.part), /entire workpiece/);
+  assert.match(clearanceIssue({ ...clearanceBox, planes: { ...clearanceBox.planes, '+X': 5 } }, frame, machine.part), /Set \+X to .*clear the workpiece/);
   const ready = savedPlan({ ...plan, clearanceBox });
   near(planClearance(ready, machine).height, origin.z + 17);
   const run = runInspection(machine, ready);

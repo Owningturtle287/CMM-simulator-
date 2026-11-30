@@ -1,4 +1,5 @@
 import { Vector3 } from 'three';
+import { formatInches } from './calibration.js';
 import { alignedPoint, frameBasis, machinePoint, planFrame } from './alignment.js';
 import { axes, travel } from './machine.js';
 
@@ -103,11 +104,20 @@ export function previewClearanceBox(box, frame, part, margin, position, nextFace
 export function clearanceIssue(box, frame, part) {
   if (!part) return 'Place a workpiece on the granite.';
   if (box?.alignment === 'base' && !frame) return 'Set the Base Alignment or select the Machine frame.';
-  if (!savedBox(box)) return 'Enter all six clearance values with each + face above its matching − face.';
+  const missing = clearanceOrder.filter(face => !Number.isFinite(box?.planes?.[face]));
+  if (missing.length) {
+    return `Missing ${missing.join(', ')}. Enter the values or use I-POS three times at each corner.`;
+  }
+  for (const axis of ['X', 'Y', 'Z']) {
+    if (box.planes['+' + axis] <= box.planes['-' + axis]) {
+      return `+${axis} must be greater than −${axis}. Teach the top rear right corner first, then the bottom front left.`;
+    }
+  }
   const [min, max] = partBounds(part, frame);
   for (const [i, axis] of ['X','Y','Z'].entries()) {
-    if (box.planes['-' + axis] > min.getComponent(i) + .005 ||
-        box.planes['+' + axis] < max.getComponent(i) - .005) return 'The clearance box must enclose the entire workpiece.';
+    const lower = min.getComponent(i), upper = max.getComponent(i);
+    if (box.planes['-' + axis] > lower + .005) return `Set −${axis} to ${formatInches(lower)} in or less to clear the workpiece. Edit that face or generate all six from CAD.`;
+    if (box.planes['+' + axis] < upper - .005) return `Set +${axis} to ${formatInches(upper)} in or more to clear the workpiece. Edit that face or generate all six from CAD.`;
   }
   return '';
 }
@@ -125,10 +135,13 @@ export function planClearance(plan, machine) {
   if (issue) return { issue };
   const corners = boxCorners(box, frame);
   const height = Math.max(...corners.map(point => point.z)) - tipOffset;
-  if (height < part.top - tipOffset + .1 || height > travel.z) {
-    return { issue: 'Set a reachable clearance face above the workpiece.' };
+  if (height < part.top - tipOffset + .1) {
+    return { issue: `Raise the top clearance above the workpiece by at least ${formatInches(.1)} in.` };
   }
-  return { height, corners };
+  if (height > travel.z + .00002) {
+    return { issue: 'The top of the box is above Z travel for the mounted stylus. Lower it or use a smaller CAD offset.' };
+  }
+  return { height: Math.min(height, travel.z), corners };
 }
 
 export function teachPlane(box, frame, tip, index) {

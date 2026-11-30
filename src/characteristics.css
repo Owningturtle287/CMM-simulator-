@@ -1,0 +1,154 @@
+.workstation-ribbon {
+  position: relative;
+  z-index: 2;
+  grid-template-columns: repeat(2, minmax(0, 1fr)) minmax(0, .75fr) minmax(145px, 1fr);
+}
+.workstation-ribbon .characteristic-ribbon { padding-right: 0; }
+.characteristic-ribbon > div { grid-template-columns: minmax(42px, .65fr) minmax(0, 1.35fr); }
+.workstation-ribbon .characteristic-ribbon .ribbon-tool {
+  grid-template-columns: auto minmax(0, auto) auto;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding-inline: 3px;
+  line-height: 1.12;
+  white-space: normal;
+}
+.characteristic-ribbon .ribbon-tool svg:last-child { font-size: 11px; }
+.characteristic-ribbon .ribbon-tool[aria-expanded=true] { background: #daeaf8; border-color: #9dbfdd; }
+.characteristic-menu {
+  position: absolute;
+  top: 100%;
+  left: 6px;
+  width: min(270px, var(--dock-width));
+  max-height: min(58dvh, 460px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 4px;
+  border: 1px solid #a7bed1;
+  border-radius: 7px;
+  background: #f8fbfe;
+  box-shadow: 0 4px 16px #1d3c5838;
+}
+body:has(.characteristic-menu:not([hidden])) .workstation-content {
+  grid-template-columns: minmax(0, max(calc(min(270px, var(--dock-width)) + 12px), 30%)) minmax(0, 1fr);
+}
+.characteristic-menu details { padding: 2px; }
+.characteristic-menu details[open] { background: #eaf2f9; border-radius: 5px; }
+.characteristic-menu details > div { display: grid; gap: 1px; padding: 1px 0 2px 12px; }
+.characteristic-menu :is(summary, button) {
+  padding: 5px 8px;
+  border: 1px solid transparent;
+  min-height: 30px;
+  color: #264764;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+.characteristic-menu summary { font-weight: 750; }
+.characteristic-menu button { width: 100%; background: #ffffffba; }
+.characteristic-menu :is(summary, button):is(:hover, :focus-visible) { background: #d9ebfa; border-color: #b5cde0; }
+.inspection-tree #inspection-custom-checks { display: grid; gap: 2px; }
+
+#characteristic-dialog {
+  padding: 0;
+  overflow: hidden;
+  border-color: #9fb2c3;
+  border-radius: 10px;
+  background: #f7fafc;
+  color: #20374f;
+}
+#characteristic-form {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  max-height: calc(var(--dock-height) - 2px);
+}
+.characteristic-body {
+  display: grid;
+  gap: 7px;
+  min-height: 0;
+  padding: 9px;
+  overflow: auto;
+  background: #f3f7fa;
+}
+#characteristic-fields { display: grid; gap: 7px; }
+.characteristic-body fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 5px 6px 6px;
+  border: 1px solid #c4d6e4;
+  border-radius: 5px;
+}
+.characteristic-body legend {
+  padding: 0 4px;
+  font-weight: 750;
+  color: #375a72;
+}
+.characteristic-field { display: grid; gap: 3px; min-width: 0; font-size: 11px; font-weight: 700; }
+.characteristic-fields-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+.characteristic-fields-grid .characteristic-field:only-child { grid-column: 1 / -1; }
+.characteristic-specifications { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px; }
+.characteristic-specifications .characteristic-field:only-child { grid-column: span 2; }
+.characteristic-body :is(input:not([type=checkbox]), select, textarea) {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  min-height: 30px;
+  padding: 3px 5px;
+  border: 1px solid #b7c9d8;
+  border-radius: 4px;
+  background: #fff;
+  color: #1d3b56;
+  font: 500 15px var(--sans, system-ui);
+}
+.characteristic-body input[type=number] { appearance: textfield; }
+.characteristic-body input::-webkit-inner-spin-button { appearance: none; }
+.characteristic-body select { text-overflow: ellipsis; font-size: 13px; }
+.characteristic-body legend, .characteristic-body p, .characteristic-comment { font-size: 11px; }
+.characteristic-body p, #characteristic-error { margin: 0; line-height: 1.3; }
+#characteristic-help { color: #3d5971; }
+#characteristic-error { color: #8f2747; font-size: 11px; }
+.characteristic-choices > div { display: grid; gap: 3px; max-height: 92px; overflow: auto; font-size: 12px; }
+.characteristic-choices label { display: flex; align-items: center; gap: 4px; }
+.characteristic-actual {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 3px 6px;
+  border: 1px solid #c4d6e4;
+  background: #e5eff7;
+  border-radius: 5px;
+  padding: 5px 7px;
+}
+.characteristic-actual h3 { margin: 0; font-size: 12px; }
+.characteristic-actual output { color: #1e4a70; font: 650 12px var(--mono); text-align: right; }
+.characteristic-footer { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 6px; padding: 5px 8px; }
+.characteristic-footer p { margin: 0; font-size: 11px; line-height: 1.3; }
+.characteristic-footer p:empty { display: none; }
+.characteristic-actual p, #characteristic-error { grid-column: 1 / -1; }
+#characteristic-values { font-size: 11px; }
+#characteristic-values ul { max-height: 90px; overflow: auto; padding-left: 16px; font-family: var(--mono); }
+#characteristic-dialog .base-alignment-footer button:not(.icon-button) {
+  min-width: 48px;
+  min-height: 30px;
+  padding: 4px 9px;
+  border: 1px solid #aebfce;
+  border-radius: 5px;
+  color: #274259;
+  background: #fff;
+  font-size: 12px;
+  font-weight: 700;
+}
+#characteristic-dialog .base-alignment-footer .base-alignment-ok { color: white; background: #21628e; }
+
+@media (max-width: 690px) {
+  .workstation-ribbon { grid-template-columns: repeat(2, minmax(0, 1fr)) minmax(0, .65fr) minmax(118px, 1fr); }
+  .characteristic-ribbon .ribbon-tool svg:first-child { display: none; }
+  .workstation-ribbon .characteristic-ribbon .ribbon-tool { grid-template-columns: minmax(0, auto) auto; gap: 2px; }
+  .characteristic-body input:not([type=checkbox]) { font-size: 16px; }
+}
+@media (max-width: 530px) and (orientation: portrait) {
+  .workstation-ribbon { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  body:has(.characteristic-menu:not([hidden])) .workstation-content { grid-template-columns: minmax(0, 1fr); }
+  .characteristic-menu { max-height: 37dvh; }
+}

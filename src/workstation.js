@@ -12,6 +12,8 @@ import { measuredFeatureLayout, setupMeasuredFeature } from './measured-feature-
 import { featureName, finishMeasuredFeature, fitFeature, observeTouch } from './measured-features.js';
 import { featureTypes } from './feature-fit.js';
 import { baseAlignmentLayout, setupBaseAlignment } from './base-alignment.js';
+import { characteristicLayout, characteristicMenus, characteristicRibbon, setupCharacteristics } from './characteristics-editor.js';
+import { characteristicFeatures, evaluateCharacteristic, previewCharacteristic } from './characteristics.js';
 
 const sections = {
   cmm: ['CMM', 'wrench'], plan: ['Measurement Plan', 'planSheet'],
@@ -78,6 +80,8 @@ export function workstationLayout() {
           ${tool('stop', 'stop', 'Stop', 'Stop run', 'id="inspection-stop" hidden')}
           ${tool('results', 'report', 'Results', 'Results', 'aria-pressed="false"')}
         </div><span aria-hidden="true">Inspection</span></div>
+        ${characteristicRibbon()}
+        ${characteristicMenus()}
       </div>
       <div class="workstation-content">
         <aside class="workstation-navigator" aria-label="Inspection tree">
@@ -121,7 +125,7 @@ export function workstationLayout() {
             <section id="inspection-checks" class="inspection-pane" role="tabpanel" aria-labelledby="inspection-tab-checks" hidden>
               ${tree('report', 'Characteristics <small id="inspection-check-count"></small>',
                 row('height', 'height', checkNames.height) + row('variation', 'range', checkNames.variation) +
-                '<li id="inspection-no-checks" class="tree-empty">No characteristics in this plan.</li>')}
+                '<li id="inspection-no-checks" class="tree-empty">Add a characteristic from Size or Form and Location.</li><li id="inspection-custom-checks" hidden></li>')}
               <div class="node-properties" data-inspection-properties="height" hidden>
                 <h3>Top height</h3><p>The top surface is checked against its nominal height in the active alignment, with a ±${formatInches(heightTolerance)} in tolerance.</p>
                 <button type="button" class="inspection-inline" data-inspection-action="remove-height">Remove characteristic</button>
@@ -155,7 +159,7 @@ export function workstationLayout() {
           </div>
           <section id="inspection-results" class="inspection-results" aria-labelledby="inspection-results-title" hidden>
             <div class="inspection-results-head"><h3 id="inspection-results-title">Measurement results</h3><button type="button" data-inspection-action="results" aria-label="Close results">${icon('cross')}</button></div>
-            <p id="inspection-run-status"></p><div id="inspection-result-table"></div><div id="inspection-samples"></div>
+            <p id="inspection-run-status"></p><div id="inspection-result-table"></div><div id="inspection-characteristic-results"></div><div id="inspection-samples"></div>
           </section>
         </aside>
         <section class="inspection-viewport" aria-label="3D inspection workspace">
@@ -194,6 +198,7 @@ export function workstationLayout() {
   </dialog>
   ${baseAlignmentLayout()}
   ${clearanceLayout()}
+  ${characteristicLayout()}
   ${measuredFeatureLayout()}
   ${programFilesLayout()}`;
 }
@@ -234,7 +239,7 @@ export function setupWorkstation(machine, close, releaseInputs, paint, openFromM
   const clearance = setupClearance(machine, (box) => {
     plan.clearanceBox = box;
     plan.clearance = null;
-    notice = 'Clearance box saved.';
+    notice = 'Clearance plane is in use.';
     toggleClearance(true);
     syncPlan();
   }, () => leave(), openFromMachine, () => { viewKey = undefined; });
@@ -247,7 +252,7 @@ export function setupWorkstation(machine, close, releaseInputs, paint, openFromM
   const planLamps = Object.fromEntries(['alignment', 'clearance', 'temperature'].map(id => [id, query(`#inspection-plan-${id}-lamp`)]));
   let plan = defaultPlan(), run, pane = 'plan', selected = '', notice = '';
   let view, showClearance = false, reportKey, viewKey, lastPart, programId = '', leaving;
-  let pointsRendered, pointsFrame, featuresRendered;
+  let pointsRendered, pointsFrame, featuresRendered, lastCharacteristics;
   const frameKey = (frame) => frame ? JSON.stringify([frame.x, frame.y, frame.z, frameBasis(frame)]) : '';
   machine.onSurfacePoint = (point) => { observeTouch(plan, point); };
   const details = setupMeasuredFeature(machine, () => syncPlan());
@@ -272,6 +277,11 @@ export function setupWorkstation(machine, close, releaseInputs, paint, openFromM
   capturedList.addEventListener('click', (event) => {
     const button = event.target.closest('button[data-captured-point]');
     if (button) selectNode(button.dataset.capturedPoint);
+  });
+  const characteristics = setupCharacteristics(machine, dialog, () => plan, feedback => {
+    notice = feedback;
+    syncPlan();
+    showPane('checks');
   });
   const files = setupProgramFiles((next,id)=>replacePlan(next,'Program opened.',id), ()=>({plan,id:programId}), (id,name)=>{
     programId=id;plan.name=name;planInput.value=name;notice='Program saved.';syncPlan();
@@ -400,7 +410,13 @@ export function setupWorkstation(machine, close, releaseInputs, paint, openFromM
     if (!plan.features.plane) plan.checks.variation = false;
     for (const [key, value] of Object.entries({ ...plan.features, ...plan.checks })) nodes[key].parentElement.hidden = !value;
     const features = Object.values(plan.features).filter(Boolean).length + (plan.measuredFeatures?.length ?? 0);
-    const checks = Object.values(plan.checks).filter(Boolean).length;
+    const checks = Object.values(plan.checks).filter(Boolean).length + plan.characteristics.length;
+    const currentCharacteristics = [plan.characteristics, plan.measuredFeatures, plan.surfacePoints, plan.datums, plan.alignment, machine.part];
+    if (!lastCharacteristics || currentCharacteristics.some((value, index) => value !== lastCharacteristics[index])) {
+      lastCharacteristics = currentCharacteristics;
+      characteristics.render(plan);
+      updateCharacteristicReport();
+    }
     text(query('#inspection-feature-count'), String(features));
     text(query('#inspection-check-count'), String(checks));
     query('#inspection-no-features').hidden = Boolean(features);
@@ -415,7 +431,7 @@ export function setupWorkstation(machine, close, releaseInputs, paint, openFromM
     lamp(planLamps.alignment, aligned ? 'ready' : 'fault');
     lamp(planLamps.temperature, 'motion');
     const validClearance = !planClearance(plan, machine).issue;
-    text(query('#inspection-clearance-state'), validClearance ? (plan.clearanceBox ? 'Six faces set' : 'Legacy top clearance') : 'Unset');
+    text(query('#inspection-clearance-state'), validClearance ? (plan.clearanceBox ? 'In use · Six faces set' : 'Legacy top clearance') : 'Unset');
     lamp(planLamps.clearance, validClearance ? 'ready' : 'fault');
     lamp(query('#inspection-tab-lamp-plan'), aligned && validClearance ? 'ready' : 'fault');
     lamp(query('#inspection-tab-lamp-checks'), checks ? 'ready' : 'off');
@@ -530,7 +546,11 @@ export function setupWorkstation(machine, close, releaseInputs, paint, openFromM
   }
   planInput.addEventListener('input', () => { plan.name = planInput.value; notice = ''; syncPlan(); });
   query('#workstation-close').addEventListener('click', leave);
-  dialog.addEventListener('cancel', event => { event.preventDefault(); leave(); });
+  dialog.addEventListener('cancel', event => {
+    event.preventDefault();
+    if (dialog.querySelector('.characteristic-menu:not([hidden])')) characteristics.closeMenu();
+    else leave();
+  });
   query('#open-cmm-settings').addEventListener('click', () => {
     releaseInputs();
     updateSettingsReadout();
@@ -540,11 +560,32 @@ export function setupWorkstation(machine, close, releaseInputs, paint, openFromM
   dialog.addEventListener('close', close);
   replacePlan(plan, '');
 
+  function updateCharacteristicReport() {
+    const results = query('#inspection-characteristic-results');
+    results.replaceChildren();
+    if (!plan.characteristics.length) return;
+    const table = document.createElement('table');
+    table.innerHTML = '<thead><tr><th scope="col">Characteristic</th><th scope="col">Actual</th><th scope="col">Result</th></tr></thead><tbody></tbody>';
+    const body = table.querySelector('tbody');
+    const features = characteristicFeatures(plan, machine.part);
+    for (const check of plan.characteristics) {
+      const row = body.insertRow();
+      const result = evaluateCharacteristic(plan, machine.part, check, features);
+      row.insertCell().textContent = check.name;
+      row.insertCell().textContent = previewCharacteristic(result);
+      const outcome = row.insertCell();
+      outcome.textContent = result.issue ? 'Pending' : result.pass === null ? 'Measured' : result.pass ? 'Pass' : 'Fail';
+      if (result.issue) outcome.title = result.issue;
+      if (result.pass !== null && !result.issue) outcome.className = result.pass ? 'result-pass' : 'result-fail';
+    }
+    results.append(table);
+  }
+
   function updateReport() {
     const key = run ? `${run.state}:${run.samples.length}` : 'empty';
     if (key === reportKey) return;
     reportKey = key;
-    text(query('#inspection-run-status'), !run ? 'Run the plan to capture samples from the simulator.' :
+    text(query('#inspection-run-status'), !run ? plan.characteristics.length ? 'Results from captured geometry.' : 'Run the plan to capture samples from the simulator.' :
       `${run.name} · ${run.state === 'running' ? 'Measuring' : run.state === 'complete' ? 'Complete' : 'Stopped'} · ${run.samples.length}/${run.count} samples`);
     const results = run ? inspectionResults(run) : [];
     query('#inspection-result-table').innerHTML = results.length ? `<table><thead><tr><th scope="col">Characteristic</th><th scope="col">Actual (in)</th><th scope="col">Limit (in)</th><th scope="col">Result</th></tr></thead>
@@ -562,6 +603,7 @@ export function setupWorkstation(machine, close, releaseInputs, paint, openFromM
       if (dialog.open) return;
       dialog.showModal();
       syncPlan();
+      clearance.resume();
       if (view || viewUnavailable) return;
       try {
         view = createInspectionView(query('#inspection-model'), feature => {
@@ -616,6 +658,7 @@ export function setupWorkstation(machine, close, releaseInputs, paint, openFromM
       stop.hidden = !running;
       planInput.disabled = nodes.alignment.disabled = nodes.clearance.disabled = running;
       for (const btn of editButtons) btn.disabled = running;
+      characteristics.setRunning(running);
       updateReport();
       const modelKey = [showClearance, plan.clearance, plan.features.point, plan.features.plane, selected,
         reportKey, running ? [tip.x, tip.y, tip.z].join(',') : ''].join(':');

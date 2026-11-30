@@ -8,6 +8,7 @@ import './clearance-setup.css';
 import './measured-feature.css';
 import './qualification.css';
 import './docked-dialogs.css';
+import './characteristics.css';
 import { Machine, axes, masterStylus, ports, stylusLabel, travel } from './machine.js';
 import { createScene } from './scene.js';
 import { Console } from './console.js';

@@ -84,6 +84,39 @@ function orient(axis, signName) {
   return axis;
 }
 
+function clockDirection(secondary, origins) {
+  if (secondary?.type !== 'point' && secondary?.type !== 'circle') return secondary?.axis && vector(secondary.axis);
+  if (origins.some(ref => !ref?.origin)) return null;
+  const guess = unit.map((axis, i) => vector(origins[i].origin).dot(axis));
+  return vector(secondary.origin).sub(new Vector3(...guess));
+}
+
+function signedDirection(direction, exclude = -1) {
+  if (!direction || direction.lengthSq() < 1e-8) return '';
+  const indexes = [0, 1, 2].filter(index => index !== exclude);
+  const index = indexes.reduce((best, i) =>
+    Math.abs(direction.getComponent(i)) > Math.abs(direction.getComponent(best)) ? i : best);
+  const component = direction.getComponent(index);
+  if (Math.abs(component) < 1e-8) return '';
+  return (component < 0 ? '-' : '+') + axes[index].toUpperCase();
+}
+
+function suggestAxes(alignment, references) {
+  const primary = references[alignment.spatial];
+  const spatial = alignment.spatialAxis || signedDirection(primary?.axis && vector(primary.axis));
+  const secondary = references[alignment.planar];
+  const clock = clockDirection(secondary, axes.map(key => references[alignment[key]]));
+  if (clock && primary?.axis) {
+    const normal = vector(primary.axis);
+    clock.addScaledVector(normal, -clock.dot(normal));
+  }
+  return { spatialAxis: spatial, planarAxis: alignment.planarAxis || signedDirection(clock, axisIndex(spatial)) };
+}
+
+export function suggestedAlignmentAxes(alignment, features, part, datums) {
+  return suggestAxes(alignment, getDatums(features, part, datums));
+}
+
 function originConstraint(reference, axis) {
   const point = vector(reference.origin);
   let direction = axis.clone();
@@ -104,24 +137,18 @@ export function datumAlignment(alignment, features, part, datums = []) {
   if (alignment.preset) return { x: part.x, y: part.y, z: 0, heading: 0, vertical: 1 };
   const reference = getDatums(features, part, datums);
   const primary = reference[alignment.spatial];
-  const primaryIndex = axisIndex(alignment.spatialAxis);
+  const { spatialAxis, planarAxis } = suggestAxes(alignment, reference);
+  const primaryIndex = axisIndex(spatialAxis);
   if (primaryIndex < 0 || !primary?.axis || !alignmentFields.spatial.accepts.includes(primary.type)) return null;
-  const main = orient(vector(primary.axis), alignment.spatialAxis);
+  const main = orient(vector(primary.axis), spatialAxis);
   const secondary = reference[alignment.planar];
   if (alignment.planar && !secondary) return null;
-  const secondaryIndex = alignment.planarAxis ? axisIndex(alignment.planarAxis) : primaryIndex === 0 ? 1 : 0;
+  const secondaryIndex = planarAxis ? axisIndex(planarAxis) : primaryIndex === 0 ? 1 : 0;
   if (secondaryIndex < 0 || secondaryIndex === primaryIndex) return null;
   const originReferences = axes.map((key) => reference[alignment[key]]);
   if (originReferences.some((ref) => !ref?.origin)) return null;
 
-  let clock;
-  if (secondary?.type === 'point' || secondary?.type === 'circle') {
-    // Clock from the selected XY location to the point or center.
-    const origin = vector(originReferences[0].origin);
-    const guess = unit.map((axis, i) => vector(originReferences[i].origin).dot(axis));
-    origin.fromArray(guess);
-    clock = vector(secondary.origin).sub(origin);
-  } else clock = secondary?.axis ? vector(secondary.axis) : unit[secondaryIndex].clone();
+  const clock = clockDirection(secondary, originReferences) ?? unit[secondaryIndex].clone();
   const basis = [];
   basis[primaryIndex] = main;
   clock.addScaledVector(main, -clock.dot(main));
@@ -130,7 +157,7 @@ export function datumAlignment(alignment, features, part, datums = []) {
     const fallback = unit[(3 - primaryIndex - secondaryIndex)].clone();
     clock.copy(fallback).addScaledVector(main, -fallback.dot(main));
   }
-  basis[secondaryIndex] = orient(clock.normalize(), alignment.planarAxis || '+' + axes[secondaryIndex].toUpperCase());
+  basis[secondaryIndex] = orient(clock.normalize(), planarAxis || '+' + axes[secondaryIndex].toUpperCase());
   const remaining = 3 - primaryIndex - secondaryIndex;
   basis[remaining] = basis[(remaining + 1) % 3].clone().cross(basis[(remaining + 2) % 3]).normalize();
   const constraints = originReferences.map((item, i) => originConstraint(item, basis[i]));

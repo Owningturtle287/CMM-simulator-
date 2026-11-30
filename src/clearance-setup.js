@@ -9,7 +9,7 @@ export function clearanceLayout() {
     return `<label class="cp-face-label"><span>${label}</span><input type="number" step="any" inputmode="decimal" data-cp-face="${key}" aria-label="${label} clearance in inches"></label>`;
   }).join('');
   return `<dialog id="clearance-dialog" aria-labelledby="clearance-title">
-    <form id="clearance-form">
+    <form id="clearance-form" novalidate>
       <header class="base-alignment-head"><div>${icon('clearanceSettings')}<h2 id="clearance-title">Clearance Plane</h2></div>
         <button id="cp-close" type="button" class="icon-button" aria-label="Close clearance plane">${icon('cross')}</button>
       </header>
@@ -42,6 +42,7 @@ export function clearanceTeachLayout() {
   return `<aside class="clearance-teach" aria-label="Clearance plane teaching" id="clearance-teach" hidden>
     <div class="cp-teach-head"><b>Clearance Plane</b><output id="cp-progress"></output></div>
     <p id="cp-instruction" role="status"></p>
+    <p id="cp-capture-error" role="alert" hidden></p>
     <p class="cp-preview-key" id="cp-teach-key">Light blue marks estimated faces.</p>
     <output id="cp-position" aria-label="Live coordinates in the selected alignment"></output>
     <div><button id="cp-review" type="button">Review</button><button id="cp-cancel-teach" type="button">Cancel</button></div>
@@ -53,12 +54,17 @@ export function setupClearance(machine, apply, viewMachine, returnToWorkstation,
   const hud = document.querySelector('#clearance-teach');
   const get = (id) => document.querySelector('#cp-' + id);
   const inputs = Object.fromEntries(Array.from(dialog.querySelectorAll('[data-cp-face]'), (input) => [input.dataset.cpFace, input]));
-  let plan, draft, session, beforeTeach;
+  let plan, draft, session, pendingReview;
   const frame = () => boxFrame(plan, machine.part, draft.alignment);
   const problem = () => clearanceIssue(draft, frame(), machine.part) ||
     planClearance({ ...plan, clearanceBox: draft }, machine).issue;
   const write = (node, text) => { if (node.textContent !== text) node.textContent = text; };
   const blank = (alignment) => ({ alignment, planes: {} });
+  const captureError = get('capture-error');
+  const warn = (message = '') => {
+    write(captureError, message);
+    captureError.hidden = !message;
+  };
 
   function draftPreview(position, nextFace, activeFrame = frame()) {
     const margin = get('margin').valueAsNumber;
@@ -76,6 +82,7 @@ export function setupClearance(machine, apply, viewMachine, returnToWorkstation,
     for (const [key, input] of Object.entries(inputs)) {
       input.value = Number.isFinite(draft.planes[key]) ? formatInches(draft.planes[key]) : '';
     }
+    get('status').removeAttribute('data-invalid');
     write(get('status'), note || problem() || 'The box encloses the workpiece.');
     refreshPreview();
   }
@@ -84,6 +91,7 @@ export function setupClearance(machine, apply, viewMachine, returnToWorkstation,
     input.addEventListener('focus', () => { get('test-face').value = key; });
     input.addEventListener('input', () => {
       draft.planes[key] = input.valueAsNumber * millimetersPerInch;
+      get('status').removeAttribute('data-invalid');
       write(get('status'), problem() || 'The box encloses the workpiece.');
       refreshPreview();
     });
@@ -106,31 +114,42 @@ export function setupClearance(machine, apply, viewMachine, returnToWorkstation,
     }
     const activeFrame = frame();
     if (draft.alignment === 'base' && !activeFrame) return write(get('status'), 'Set the Base Alignment or select the Machine frame.');
-    beforeTeach = structuredClone(draft);
+    const previous = draft;
     draft = blank(draft.alignment);
-    session = { index: 0, frame: activeFrame, part: machine.part };
+    const teaching = { index: 0, frame: activeFrame, part: machine.part, previous };
+    session = teaching;
+    warn();
     dialog.close();
     await viewMachine();
-    if (!session) return;
+    if (session !== teaching) return;
     session.anchor = machine.tipPosition;
     machine.clearanceTeaching = true;
     hud.hidden = false;
     update();
   });
 
-  async function review(restore) {
-    if (!session) return;
-    if (restore) draft = beforeTeach;
+  function endTeaching(restore) {
+    if (restore) draft = session.previous;
     session = null;
-    beforeTeach = null;
     hud.hidden = true;
     machine.clearanceTeaching = false;
     machine.clearancePreview = null;
-    await returnToWorkstation();
-    if (!dialog.open) {
-      refresh();
-      dialog.showModal();
-    }
+  }
+
+  function resume() {
+    if (!pendingReview && !session) return;
+    if (session) endTeaching(false);
+    pendingReview = false;
+    refresh();
+    if (!dialog.open) dialog.showModal();
+    previewChanged();
+  }
+
+  function review(restore) {
+    if (!session) return;
+    endTeaching(restore);
+    pendingReview = true;
+    returnToWorkstation();
   }
   get('review').addEventListener('click', () => review(false));
   get('cancel-teach').addEventListener('click', () => review(true));
@@ -180,7 +199,11 @@ export function setupClearance(machine, apply, viewMachine, returnToWorkstation,
   dialog.querySelector('form').addEventListener('submit', (event) => {
     event.preventDefault();
     const issue = problem();
-    if (issue) return write(get('status'), issue);
+    if (issue) {
+      get('status').setAttribute('data-invalid', '');
+      write(get('status'), issue);
+      return;
+    }
     apply(savedBox(draft));
     dialog.close();
   });
@@ -199,16 +222,20 @@ export function setupClearance(machine, apply, viewMachine, returnToWorkstation,
       dialog.showModal();
       previewChanged();
     },
+    resume,
     capture() {
       if (!session) return undefined;
       if (hud.hidden) return false;
       if (session.index >= clearanceOrder.length) return machine.report('Six faces captured. Review the clearance box.');
       if (session.part !== machine.part || !machine.drives || machine.stopped || machine.fault ||
           machine.plan || !machine.loaded || machine.workContact) {
-        return machine.report('Position capture is unavailable. Retract the stylus and finish current motion.');
+        warn('Position not captured. Retract from contact, clear any fault, and enable the drives before pressing I-POS again.');
+        return false;
       }
       const key = clearanceOrder[session.index];
       draft = teachPlane(draft, session.frame, machine.tipPosition, session.index++);
+      inputs[key].value = formatInches(draft.planes[key]);
+      warn();
       machine.report(`Clearance ${key} recorded.`);
       if (session.index === 3) session.anchor = machine.tipPosition;
       update();
@@ -222,7 +249,7 @@ export function setupClearance(machine, apply, viewMachine, returnToWorkstation,
       if (plan === current) {
         draft = null;
         session = null;
-        beforeTeach = null;
+        pendingReview = false;
         hud.hidden = true;
         machine.clearanceTeaching = false;
         machine.clearancePreview = null;

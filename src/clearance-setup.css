@@ -48,3 +48,6 @@
   #clearance-dialog .base-alignment-footer { padding: 5px 9px; }
   .cp-content input { height: 26px; }
 }
+
+#cp-capture-error { color: #8f2747; font-weight: 650; }
+#cp-status[data-invalid] { color: #8f2747; font-weight: 650; }
