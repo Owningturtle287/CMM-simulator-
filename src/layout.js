@@ -112,6 +112,7 @@ export function layout() {
             <option value="stylus">Change stylus system</option>
             <option value="calibrate">Calibrate master probe</option>
             <option value="cancel" hidden disabled>Cancel automatic travel</option>
+            <option value="finish-feature" hidden disabled>Finish measured feature</option>
           </select>
           ${icon('chevron')}
         </label>

@@ -3,6 +3,8 @@ import { alignmentAxes, alignmentFields, datumAlignment, alignmentReferences, av
 import { icon } from './icons.js';
 import { datumTypes, fitDatum, sameFixture } from './datum-features.js';
 import { formatInches } from './calibration.js';
+import { featureAnalysis, serialFeature } from './feature-fit.js';
+import { measuredDatums } from './measured-features.js';
 
 const rowIcons = { spatial: 'cube', planar: 'rotarySettings', x: 'target', y: 'target', z: 'height' };
 
@@ -88,9 +90,9 @@ export function setupBaseAlignment(machine, apply, viewMachine) {
   const execute = get('execute').querySelector('span');
   const instruction = 'Touch the part top to capture two points. Touch the origin first, then a point along +X. Reopen Base Alignment to apply them.';
   let plan, draft, capture, datumDraft = [];
-  const fits = () => datumDraft.filter(datum => sameFixture(datum.fixture, machine.part));
+  const fits = () => [...datumDraft, ...measuredDatums(plan)].filter(datum => sameFixture(datum.fixture, machine.part));
   const touches = () => (plan.surfacePoints ?? []).filter(point => sameFixture(point.fixture, machine.part));
-  const referenceFrame = () => datumAlignment(draft, plan.features, machine.part, datumDraft);
+  const referenceFrame = () => datumAlignment(draft, plan.features, machine.part, fits());
 
   function populateFits() {
     const points = get('fit-points');
@@ -114,7 +116,7 @@ export function setupBaseAlignment(machine, apply, viewMachine) {
     const type = get('fit-type').value;
     const minimum = datumTypes[type].minimum;
     get('fit-help').textContent = touches().length
-      ? type === 'cylinder' ? 'Select six or more wall touches at two separated heights.'
+      ? ['cylinder','cone'].includes(type) ? 'Select six or more wall touches at two separated heights.'
         : type === 'point' ? 'Select one captured touch.'
         : `Select ${minimum} or more captured touches for this feature.`
       : 'Touch the placed workpiece in machine view to collect datum points.';
@@ -125,7 +127,8 @@ export function setupBaseAlignment(machine, apply, viewMachine) {
     const available = touches();
     const selected = [...get('fit-points').querySelectorAll('input:checked')].map(input => available[Number(input.value)]);
     const type = get('fit-type').value;
-    const geometry = fitDatum(type, selected);
+    const analysed = type === 'cone' ? featureAnalysis(selected) : null;
+    const geometry = analysed?.type === 'cone' ? serialFeature(analysed) : fitDatum(type, selected);
     if (!geometry) return feedback('Select enough distinct touches for a stable datum fit.');
     const name = get('fit-name').value.trim() || `${datumTypes[type].label} ${datumDraft.length + 1}`;
     const datum = { ...geometry, name, id: 'datum:' + crypto.randomUUID(), fixture: selected[0].fixture };
@@ -150,7 +153,7 @@ export function setupBaseAlignment(machine, apply, viewMachine) {
   function populate() {
     for (const field of datums) {
       const choices = availableAlignmentReferences(field, plan.features, fits());
-      get(field).replaceChildren(new Option('', ''), ...choices.map(ref => new Option(alignmentReferences[ref] ?? datumDraft.find(datum => datum.id === ref).name, ref)));
+      get(field).replaceChildren(new Option('', ''), ...choices.map(ref => new Option(alignmentReferences[ref] ?? fits().find(datum => datum.id === ref).name, ref)));
     }
     for (const key of textFields) get(key).value = draft[key];
     for (const key of preferences) get(key).checked = draft[key];

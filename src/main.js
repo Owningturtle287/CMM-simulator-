@@ -5,6 +5,7 @@ import './mobile-mode.css';
 import './workstation.css';
 import './base-alignment.css';
 import './clearance-setup.css';
+import './measured-feature.css';
 import './qualification.css';
 import { Machine, axes, masterStylus, ports, stylusLabel, travel } from './machine.js';
 import { createScene } from './scene.js';
@@ -216,6 +217,9 @@ quickActions.addEventListener('change', () => {
     qualification.openMaster();
   } else if (action === 'cancel') {
     command('esc');
+  } else if (action === 'finish-feature') {
+    releaseInputs();
+    workstation.finishFeature();
   }
   updateUI();
 });
@@ -424,7 +428,8 @@ function updateUI() {
   setText(elements.touchSide, ['Front', 'Left', 'Rear', 'Right'][m.side]);
   setText(elements.frameLabel, m.position.y > travel.y ? 'REAR SERVICE TRAVEL' : 'MACHINE FRAME');
   const manualQualification = m.qualification?.state === 'manual';
-  const settings = [m.mode, Boolean(m.plan), m.drives, m.stopped, Boolean(m.fault), m.loaded, m.manualTool, Boolean(m.dock), m.speed, manualQualification];
+  const collectingFeature = workstation.collectingFeature;
+  const settings = [m.mode, Boolean(m.plan), m.drives, m.stopped, Boolean(m.fault), m.loaded, m.manualTool, Boolean(m.dock), m.speed, manualQualification, collectingFeature];
   if (!lastSettings || settings.some((value, index) => value !== lastSettings[index])) {
     lastSettings = settings;
     const port = ports[m.loaded - 1];
@@ -442,6 +447,7 @@ function updateUI() {
     select.disabled = quickActions.options[1].disabled = !available;
     quickActions.options[2].disabled = !available || m.speed === 0 || m.manualTool === masterStylus.id;
     quickActions.options[3].disabled = quickActions.options[3].hidden = !m.plan && !manualQualification;
+    quickActions.options[4].disabled = quickActions.options[4].hidden = !collectingFeature;
     for (const option of portOptions) {
       const id = Number(option.value);
       option.disabled = id === m.manualTool || (id === m.loaded && !m.dock);

@@ -516,3 +516,22 @@
 .files-body button { min-height:33px;padding:3px 8px;background:#edf5fa;border:1px solid #bbcede;border-radius:5px;color:#234e6e;font-size:12px;font-weight:650 }
 .files-body button:disabled { opacity:.5 }
 #files-status { margin:5px 0 0;font-size:12px;color:#365572 }
+
+.inspection-tree #inspection-measured-rows { display:grid; gap:2px; }
+.inspection-tree .inspection-measured-row {
+  display:grid;
+  grid-template-columns:5px 19px minmax(0,1fr) auto;
+  gap:6px;
+  min-height:30px;
+  padding:3px 4px;
+  border:1px solid #d9e5ee;
+  border-radius:4px;
+  background:#f9fbfd;
+  text-align:left;
+}
+.inspection-measured-row .inspection-lamp { width:5px; height:18px; border-radius:1px; }
+.inspection-measured-row > span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.inspection-measured-row small { font-size:10px; }
+.inspection-finish-feature { margin:6px 5px; min-height:28px; padding:3px 7px; }
+.inspection-point-key span::before { background:#318bac; }
+.inspection-point-key span:last-child::before { background:#8ddbff; }

@@ -1,4 +1,5 @@
 import { Vector3 } from 'three';
+import { measuredDatums } from './measured-features.js';
 import { coordinates, fitDatum, sameFixture, solve3, stockTargets, vector } from './datum-features.js';
 
 const axes = ['x', 'y', 'z'];
@@ -7,11 +8,11 @@ const signedAxes = ['+X', '+Y', '+Z', '-X', '-Y', '-Z'];
 export const alignmentAxes = { spatial: signedAxes, planar: signedAxes };
 
 export const alignmentFields = {
-  spatial: { label: 'Spatial Rotation', options: ['plane'], accepts: ['plane', 'line', 'cylinder'] },
-  planar: { label: 'Planar Rotation', options: ['fixture-x', 'fixture-y'], accepts: ['plane', 'line', 'circle', 'cylinder', 'point'] },
-  x: { label: 'X Origin', options: ['point', 'plane'], accepts: ['point', 'plane', 'line', 'circle', 'cylinder'] },
-  y: { label: 'Y Origin', options: ['point', 'plane'], accepts: ['point', 'plane', 'line', 'circle', 'cylinder'] },
-  z: { label: 'Z Origin', options: ['point', 'plane'], accepts: ['point', 'plane', 'line', 'circle', 'cylinder'] },
+  spatial: { label: 'Spatial Rotation', options: ['plane'], accepts: ['plane', 'line', 'cylinder', 'cone'] },
+  planar: { label: 'Planar Rotation', options: ['fixture-x', 'fixture-y'], accepts: ['plane', 'line', 'circle', 'cylinder', 'cone', 'point'] },
+  x: { label: 'X Origin', options: ['point', 'plane'], accepts: ['point', 'plane', 'line', 'circle', 'cylinder', 'cone'] },
+  y: { label: 'Y Origin', options: ['point', 'plane'], accepts: ['point', 'plane', 'line', 'circle', 'cylinder', 'cone'] },
+  z: { label: 'Z Origin', options: ['point', 'plane'], accepts: ['point', 'plane', 'line', 'circle', 'cylinder', 'cone'] },
 };
 
 export const alignmentReferences = {
@@ -89,7 +90,7 @@ function originConstraint(reference, axis) {
   if (reference.type === 'plane') {
     direction = vector(reference.axis);
     if (Math.abs(direction.dot(axis)) < 1e-6) return null;
-  } else if (reference.type === 'line' || reference.type === 'cylinder') {
+  } else if (['line','cylinder','cone'].includes(reference.type)) {
     const line = vector(reference.axis);
     direction.addScaledVector(line, -axis.dot(line));
     if (direction.lengthSq() < 1e-8) return null;
@@ -145,7 +146,7 @@ export function alignmentFrame(alignment, features, part, datums = []) {
 }
 
 export function planFrame(plan, part) {
-  return alignmentFrame(plan.alignment, plan.features, part, plan.datums);
+  return alignmentFrame(plan.alignment, plan.features, part, [...(plan.datums??[]), ...measuredDatums(plan)]);
 }
 
 export function manualAlignmentFromPoints(points, part) {

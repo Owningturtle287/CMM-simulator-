@@ -6,32 +6,39 @@ export const datumTypes = {
   line: { label: '3D line', minimum: 2 },
   circle: { label: 'Circle', minimum: 3 },
   cylinder: { label: 'Cylinder', minimum: 6 },
+  cone: { label: 'Cone', minimum: 6 },
 };
 
 export const vector = ({ x, y, z }) => new Vector3(x, y, z);
 export const coordinates = ({ x, y, z }) => ({ x, y, z });
 
-export function solve3(rows, rhs) {
-  const m = rows.map((row, i) => [...row, rhs[i]]);
-  for (let i = 0; i < 3; i++) {
+export function solveLinearSystem(rows, rhs) {
+  const matrix = rows.map((row, i) => [...row, rhs[i]]);
+  const size = rhs.length;
+  for (let i = 0; i < size; i++) {
     let pivot = i;
-    for (let j = i + 1; j < 3; j++) if (Math.abs(m[j][i]) > Math.abs(m[pivot][i])) pivot = j;
-    if (Math.abs(m[pivot][i]) < 1e-10) return null;
-    [m[i], m[pivot]] = [m[pivot], m[i]];
-    const scale = m[i][i];
-    m[i] = m[i].map((n) => n / scale);
-    for (let j = 0; j < 3; j++) {
+    for (let j = i + 1; j < size; j++) if (Math.abs(matrix[j][i]) > Math.abs(matrix[pivot][i])) pivot = j;
+    if (Math.abs(matrix[pivot][i]) < 1e-10) return null;
+    [matrix[i], matrix[pivot]] = [matrix[pivot], matrix[i]];
+    const scale = matrix[i][i];
+    matrix[i] = matrix[i].map((value) => value / scale);
+    for (let j = 0; j < size; j++) {
       if (j === i) continue;
-      const factor = m[j][i];
-      m[j] = m[j].map((n, k) => n - factor * m[i][k]);
+      const factor = matrix[j][i];
+      matrix[j] = matrix[j].map((value, k) => value - factor * matrix[i][k]);
     }
   }
-  return new Vector3(m[0][3], m[1][3], m[2][3]);
+  return matrix.map((row) => row[size]);
+}
+
+export function solve3(rows, rhs) {
+  const fitted = solveLinearSystem(rows, rhs);
+  return fitted ? new Vector3(...fitted) : null;
 }
 
 // Jacobi rotations diagonalize the 3×3 scatter matrix. The least-spread
 // direction is the plane normal; the greatest-spread direction is the line.
-function directions(offsets) {
+export function directions(offsets) {
   const m = Array.from({ length: 3 }, () => [0, 0, 0]);
   const basis = [new Vector3(1, 0, 0), new Vector3(0, 1, 0), new Vector3(0, 0, 1)];
   for (const point of offsets) {
@@ -53,7 +60,7 @@ function directions(offsets) {
   return basis.map((axis, i) => ({ axis, variance: m[i][i] })).sort((a, b) => a.variance - b.variance);
 }
 
-function circleFit(offsets, axis) {
+export function circleFit(offsets, axis) {
   const u = offsets.reduce((best, point) => {
     const projected = point.clone().addScaledVector(axis, -point.dot(axis));
     return projected.lengthSq() > best.lengthSq() ? projected : best;
@@ -76,7 +83,7 @@ function circleFit(offsets, axis) {
 
 export function fitDatum(type, samples) {
   const definition = datumTypes[type];
-  if (!definition || samples.length < definition.minimum || (type === 'point' && samples.length !== 1)) return null;
+  if (!definition || type === 'cone' || samples.length < definition.minimum || (type === 'point' && samples.length !== 1)) return null;
   const points = samples.map(vector);
   const center = points.reduce((sum, point) => sum.add(point), new Vector3()).divideScalar(points.length);
   if (type === 'point') return { type, origin: coordinates(center) };
@@ -116,7 +123,7 @@ export function savedDatums(data) {
   return data.filter((datum) => datum && /^datum:[a-z0-9-]+$/.test(datum.id) &&
     Object.hasOwn(datumTypes, datum.type) && typeof datum.name === 'string' && datum.name.trim() &&
     validVector(datum.origin) && (datum.type === 'point' || (validVector(datum.axis) && Math.abs(vector(datum.axis).lengthSq() - 1) < 1e-4)) &&
-    (datum.type !== 'circle' && datum.type !== 'cylinder' || datum.radius > 0 && Number.isFinite(datum.radius)) &&
+    (!['circle', 'cylinder', 'cone'].includes(datum.type) || datum.radius > 0 && Number.isFinite(datum.radius)) &&
     Number.isFinite(datum.fixture?.x) && Number.isFinite(datum.fixture?.y) && typeof datum.fixture?.name === 'string');
 }
 

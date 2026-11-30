@@ -3,6 +3,7 @@ import { formatInches } from './calibration.js';
 import { alignedPoint, defaultAlignment, planFrame, savedAlignment } from './alignment.js';
 import { clearanceLimits, planClearance, savedBox } from './clearance-box.js';
 import { savedDatums, stockTargets } from './datum-features.js';
+import { restoreMeasuredFeatures } from './measured-features.js';
 
 export const heightTolerance = .05;
 
@@ -30,6 +31,7 @@ export function savedPlan(data) {
       Number.isFinite(point.fixture?.x) && Number.isFinite(point.fixture?.y) && typeof point.fixture?.name === 'string');
     if (points.length) plan.surfacePoints = points;
   }
+  restoreMeasuredFeatures(plan,data.measuredFeatures);
   return plan;
 }
 
@@ -39,7 +41,8 @@ export function inspectionBlocker(machine, plan) {
   if (!planFrame(plan, machine.part)) return 'Set the part base alignment first.';
   const clearance = planClearance(plan, machine);
   if (clearance.issue) return clearance.issue;
-  if (!plan.features.point && !plan.features.plane) return 'Add a point or plane feature first.';
+  if (!plan.features.point && !plan.features.plane) return plan.measuredFeatures?.length
+    ? 'Measured features use manual probing.' : 'Probe the workpiece to build features.';
 
   if (!machine.drives || machine.stopped) return 'Enable the drives to run the plan.';
   if (machine.mode !== 'AUTO') return 'Set the controller to AUTO.';

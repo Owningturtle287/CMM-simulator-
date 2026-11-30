@@ -8,6 +8,9 @@ import { formatInches, millimetersPerInch } from './calibration.js';
 import { alignedPoint, frameBasis, planFrame } from './alignment.js';
 import { planClearance } from './clearance-box.js';
 import { clearanceLayout, setupClearance } from './clearance-setup.js';
+import { measuredFeatureLayout, setupMeasuredFeature } from './measured-feature-detail.js';
+import { featureName, finishMeasuredFeature, fitFeature, observeTouch } from './measured-features.js';
+import { featureTypes } from './feature-fit.js';
 import { baseAlignmentLayout, setupBaseAlignment } from './base-alignment.js';
 
 const sections = {
@@ -64,10 +67,6 @@ export function workstationLayout() {
           ${tool('new', 'document', 'New', 'New plan')}${tool('open', 'folder', 'Open', 'Open saved plan')}
           ${tool('save', 'save', 'Save', 'Save plan')}${tool('files', 'folder', 'Files', 'Manage program files')}
         </div><span aria-hidden="true">Plan</span></div>
-        <div class="ribbon-group" role="group" aria-label="Definition tools"><div>
-          ${tool('point', 'target', 'Point', 'Define top point')}${tool('plane', 'plane', 'Plane', 'Define top plane')}
-          ${tool('height', 'height', 'Height', 'Define top height')}${tool('variation', 'range', 'Z range', 'Define sample Z range')}
-        </div><span aria-hidden="true">Definition</span></div>
         <div class="ribbon-group" role="group" aria-label="View tools"><div>
           ${tool('iso', 'cube', 'Iso', 'Isometric inspection view', 'aria-pressed="true"')}
           ${tool('top', 'top', 'Top', 'Top inspection view', 'aria-pressed="false"')}
@@ -122,7 +121,7 @@ export function workstationLayout() {
             <section id="inspection-checks" class="inspection-pane" role="tabpanel" aria-labelledby="inspection-tab-checks" hidden>
               ${tree('report', 'Characteristics <small id="inspection-check-count"></small>',
                 row('height', 'height', checkNames.height) + row('variation', 'range', checkNames.variation) +
-                '<li id="inspection-no-checks" class="tree-empty">Define a characteristic from the ribbon.</li>')}
+                '<li id="inspection-no-checks" class="tree-empty">No characteristics in this plan.</li>')}
               <div class="node-properties" data-inspection-properties="height" hidden>
                 <h3>Top height</h3><p>The top surface is checked against its nominal height in the active alignment, with a ±${formatInches(heightTolerance)} in tolerance.</p>
                 <button type="button" class="inspection-inline" data-inspection-action="remove-height">Remove characteristic</button>
@@ -136,7 +135,9 @@ export function workstationLayout() {
               ${tree('tree', 'Features <small id="inspection-feature-count"></small>',
                 row('point', 'target', featureNames.point, '<small>1 touch</small>') +
                 row('plane', 'plane', featureNames.plane, '<small>4 touches</small>') +
-                '<li id="inspection-no-features" class="tree-empty">Add a point or plane from the ribbon.</li>')}
+                '<li id="inspection-no-features" class="tree-empty">Probe the workpiece to build features.</li>' +
+                '<li id="inspection-measured-rows"></li>')}
+              <button type="button" class="inspection-finish-feature" id="inspection-finish-feature" hidden>Finish feature</button>
               <details class="inspection-tree" id="inspection-surface-points" open hidden>
                 <summary>${icon('target')}<span>Probed points <small id="inspection-probed-count"></small></span></summary>
                 <p id="inspection-probed-frame" class="inspection-probed-frame"></p>
@@ -156,10 +157,10 @@ export function workstationLayout() {
         <section class="inspection-viewport" aria-label="3D inspection workspace">
           <div id="inspection-model">
             <p id="inspection-view-error" hidden>3D preview unavailable. Plan tools are available.</p>
-            <div class="inspection-view-label"><b id="inspection-part-name">No part on granite</b><span id="inspection-view-name">Isometric · Fixture frame</span></div>
+            <div class="inspection-view-label"><b>Measured geometry</b><span id="inspection-view-name">Isometric · Machine frame</span></div>
             <button type="button" class="inspection-clearance-toggle" data-inspection-action="show-clearance" aria-pressed="false">${icon('plane')}<span>Clearance</span></button>
             <div class="inspection-view-key" aria-label="Axis colors"><span>X</span><span>Y</span><span>Z</span></div>
-            <div class="inspection-point-key" aria-hidden="true"><span>Planned touches</span><span>Measured</span></div>
+            <div class="inspection-point-key" aria-hidden="true"><span>Feature outline</span><span>Probe touch</span></div>
           </div>
           <section id="inspection-results" class="inspection-results" aria-labelledby="inspection-results-title" hidden>
             <div class="inspection-results-head"><h3 id="inspection-results-title">Measurement results</h3><button type="button" data-inspection-action="results" aria-label="Close results">${icon('cross')}</button></div>
@@ -193,6 +194,7 @@ export function workstationLayout() {
   </dialog>
   ${baseAlignmentLayout()}
   ${clearanceLayout()}
+  ${measuredFeatureLayout()}
   ${programFilesLayout()}`;
 }
 
@@ -215,6 +217,8 @@ export function setupWorkstation(machine, close, releaseInputs, paint, openFromM
   const planInput = query('#inspection-name');
   const baseAlignment = setupBaseAlignment(machine, (alignment, feedback, datums) => {
     const previous = frameKey(planFrame(plan, machine.part));
+    const active = plan.measuredFeatures?.at(-1);
+    if (active && Object.values(alignment).includes(active.id)) finishMeasuredFeature(plan);
     plan.alignment = alignment;
     if (datums.length) plan.datums = datums;
     else delete plan.datums;
@@ -243,11 +247,27 @@ export function setupWorkstation(machine, close, releaseInputs, paint, openFromM
   const planLamps = Object.fromEntries(['alignment', 'clearance', 'temperature'].map(id => [id, query(`#inspection-plan-${id}-lamp`)]));
   let plan = defaultPlan(), run, pane = 'plan', selected = '', notice = '';
   let view, showClearance = false, reportKey, viewKey, lastPart, programId = '', leaving;
-  let pointsRendered, pointsFrame;
+  let pointsRendered, pointsFrame, featuresRendered;
   const frameKey = (frame) => frame ? JSON.stringify([frame.x, frame.y, frame.z, frameBasis(frame)]) : '';
-  machine.onSurfacePoint = (point) => {
-    plan.surfacePoints = [...(plan.surfacePoints ?? []), point];
-  };
+  machine.onSurfacePoint = (point) => { observeTouch(plan, point); };
+  const details = setupMeasuredFeature(machine, () => syncPlan());
+  const measuredRows = query('#inspection-measured-rows');
+  measuredRows.addEventListener('click', event => {
+    const button = event.target.closest('[data-measured-feature]');
+    if (button) openMeasuredFeature(button.dataset.measuredFeature);
+  });
+  function openMeasuredFeature(id) {
+    showPane('features', id);
+    details.open(plan,id);
+  }
+  function finishFeature() {
+    if (!finishMeasuredFeature(plan)) return false;
+    machine.report('Feature finished. The next touch starts a new feature.');
+    notice = machine.message;
+    syncPlan();
+    return true;
+  }
+  query('#inspection-finish-feature').addEventListener('click',finishFeature);
   const capturedList = query('#inspection-probed-list');
   capturedList.addEventListener('click', (event) => {
     const button = event.target.closest('button[data-captured-point]');
@@ -342,19 +362,44 @@ export function setupWorkstation(machine, close, releaseInputs, paint, openFromM
       const locationPoint = alignedPoint(point, frame, plan.alignment.zero);
       const normalVector = alignedPoint(point.normal, frame, false);
       const location = axes.map((axis) => formatInches(locationPoint[axis])).join(' ');
-      const normal = axes.map((axis) => normalVector[axis].toFixed(6)).join(' ');
+      const normal = axes.map((axis) => (Math.abs(normalVector[axis]) < .0000005 ? 0 : normalVector[axis]).toFixed(6)).join(' ');
       return `<li><button type="button" data-captured-point="captured-${index}">
         ${icon('target')}<span class="inspection-probed-values"><strong>Point ${index + 1}</strong><small>XYZ (in) ${location}<br>IJK ${normal}</small></span>
       </button></li>`;
     }).join('');
   }
 
+  function syncMeasured() {
+    const records = plan.measuredFeatures;
+    if (featuresRendered === records) return;
+    featuresRendered = records;
+    viewKey = undefined;
+    measuredRows.replaceChildren();
+    for (const record of records ?? []) {
+      const fit = fitFeature(plan, record);
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'inspection-measured-row';
+      button.dataset.measuredFeature = record.id;
+      const name = document.createElement('span');
+      name.textContent = featureName(plan, record);
+      const badge = document.createElement('small');
+      badge.textContent = fit?.provisional ? record.closed ? `${fit.count} fitted / ${record.points.length} touches` : `${record.points.length} touches · next level` :
+        `${record.points.length} ${record.points.length === 1 ? 'point' : 'points'}`;
+      button.innerHTML = `<i class="inspection-lamp" data-state="${fit ? 'ready' : 'motion'}" aria-hidden="true"></i>${icon(featureTypes[fit?.type]?.glyph ?? 'target')}`;
+      button.append(name, badge);
+      measuredRows.append(button);
+    }
+    query('#inspection-finish-feature').hidden = !records?.length || records.at(-1).closed;
+  }
+
   function syncPlan() {
     syncCapturedPoints();
+    syncMeasured();
     if (!plan.features.point && !plan.features.plane) plan.checks.height = false;
     if (!plan.features.plane) plan.checks.variation = false;
     for (const [key, value] of Object.entries({ ...plan.features, ...plan.checks })) nodes[key].parentElement.hidden = !value;
-    const features = Object.values(plan.features).filter(Boolean).length;
+    const features = Object.values(plan.features).filter(Boolean).length + (plan.measuredFeatures?.length ?? 0);
     const checks = Object.values(plan.checks).filter(Boolean).length;
     text(query('#inspection-feature-count'), String(features));
     text(query('#inspection-check-count'), String(checks));
@@ -365,6 +410,7 @@ export function setupWorkstation(machine, close, releaseInputs, paint, openFromM
     text(query('#inspection-strategy-state'), [
       plan.features.point ? 'Top point · 1 touch' : '',
       plan.features.plane ? 'Top plane · 4 touches' : '',
+      plan.measuredFeatures?.length ? `${plan.measuredFeatures.length} measured features · discrete probing` : '',
     ].filter(Boolean).join(' • ') || 'Add a feature to see its probing strategy.');
     lamp(planLamps.alignment, aligned ? 'ready' : 'fault');
     lamp(planLamps.temperature, 'motion');
@@ -398,17 +444,17 @@ export function setupWorkstation(machine, close, releaseInputs, paint, openFromM
     files.open('save');
   }
 
-  function define(kind, id, enabled) {
+  function removeDefinition(kind, id) {
     if (run?.state === 'running') return;
-    plan[kind][id] = enabled;
+    plan[kind][id] = false;
     syncPlan();
     notice = '';
-    showPane(kind, enabled ? id : '');
+    showPane(kind);
   }
 
   function setCamera(name) {
     view?.setView(name);
-    text(viewName, `${cameraNames[name]} · Fixture frame`);
+    text(viewName, `${cameraNames[name]} · ${planFrame(plan, machine.part) ? 'Base Alignment' : 'Machine frame'}`);
     for (const id of Object.keys(cameraNames)) query(`[data-inspection-action="${id}"]`).setAttribute('aria-pressed', String(id === name));
   }
 
@@ -436,14 +482,10 @@ export function setupWorkstation(machine, close, releaseInputs, paint, openFromM
     open: () => files.open('open'),
     files: () => files.open('manage'),
     save,
-    point: () => define('features', 'point', true),
-    plane: () => define('features', 'plane', true),
-    height: () => define('checks', 'height', true),
-    variation: () => define('checks', 'variation', true),
-    'remove-point': () => define('features', 'point', false),
-    'remove-plane': () => define('features', 'plane', false),
-    'remove-height': () => define('checks', 'height', false),
-    'remove-variation': () => define('checks', 'variation', false),
+    'remove-point': () => removeDefinition('features', 'point'),
+    'remove-plane': () => removeDefinition('features', 'plane'),
+    'remove-height': () => removeDefinition('checks', 'height'),
+    'remove-variation': () => removeDefinition('checks', 'variation'),
     iso: () => setCamera('iso'), top: () => setCamera('top'), front: () => setCamera('front'),
     fit: () => view?.fit(),
     'show-clearance': () => toggleClearance(!showClearance),
@@ -512,17 +554,20 @@ export function setupWorkstation(machine, close, releaseInputs, paint, openFromM
     if (run?.state === 'complete' || run?.state === 'stopped') showResults(true);
   }
 
-  const editButtons = all('[data-inspection-action]').filter(btn => ['new', 'files', 'save', 'open', 'point', 'plane',
-    'height', 'variation', 'remove-point', 'remove-plane', 'remove-height', 'remove-variation'].includes(btn.dataset.inspectionAction));
+  const editButtons = all('[data-inspection-action]').filter(btn => ['new', 'files', 'save', 'open',
+    'remove-point', 'remove-plane', 'remove-height', 'remove-variation'].includes(btn.dataset.inspectionAction));
   let viewUnavailable = false;
   return {
     open() {
       if (dialog.open) return;
       dialog.showModal();
+      syncPlan();
       if (view || viewUnavailable) return;
       try {
-        view = createInspectionView(query('#inspection-model'), feature =>
-          showPane('features', feature.startsWith('captured-') || plan.features[feature] ? feature : ''));
+        view = createInspectionView(query('#inspection-model'), feature => {
+          if (feature.startsWith('datum:')) openMeasuredFeature(feature);
+          else showPane('features', feature.startsWith('captured-') || plan.features[feature] ? feature : '');
+        });
         setCamera('iso');
       } catch (error) {
         viewUnavailable = true;
@@ -532,6 +577,8 @@ export function setupWorkstation(machine, close, releaseInputs, paint, openFromM
     },
     close: leave,
     captureClearance: clearance.capture,
+    finishFeature,
+    get collectingFeature() { return Boolean(plan.measuredFeatures?.length && !plan.measuredFeatures.at(-1).closed); },
     update() {
       clearance.update();
       if (run?.state === 'running' && machine.plan !== run.motion) run.state = 'stopped';
@@ -542,7 +589,6 @@ export function setupWorkstation(machine, close, releaseInputs, paint, openFromM
       if (machine.part !== lastPart) {
         lastPart=machine.part;
         syncPlan();
-        text(query('#inspection-part-name'),machine.part?.design.name ?? 'No part on granite');
         viewKey=undefined;
       }
       const blocker = inspectionBlocker(machine, plan);
@@ -554,7 +600,14 @@ export function setupWorkstation(machine, close, releaseInputs, paint, openFromM
       lamp(stylusLamp, ['running', 'manual'].includes(machine.qualification?.state) ? 'motion' : machine.stylusQualification()?.passed ? 'ready' : 'fault');
       text(mountedStylus, machine.loaded ? stylusLabel(ports[machine.loaded - 1]) : 'No stylus mounted');
       if (settings.open) updateSettingsReadout();
-      syncCapturedPoints();
+      if (plan.measuredFeatures !== featuresRendered) syncPlan();
+      else syncCapturedPoints();
+      const cameraText = viewName.textContent.split(' · ')[0];
+      text(viewName, `${cameraText} · ${planFrame(plan, machine.part) ? 'Base Alignment' : 'Machine frame'}`);
+      for (const button of measuredRows.querySelectorAll('button')) {
+        const active = String(selected === button.dataset.measuredFeature);
+        if (button.getAttribute('aria-current') !== active) button.setAttribute('aria-current', active);
+      }
       text(message, machine.plan || pane === 'cmm' ? machine.message : notice || blocker || 'Ready to run the measurement plan.');
       const tip = machine.tipPosition;
       for (const position of positions) text(position, formatInches(tip[position.dataset.inspectionAxis]));
@@ -562,11 +615,7 @@ export function setupWorkstation(machine, close, releaseInputs, paint, openFromM
       runButton.hidden = running;
       stop.hidden = !running;
       planInput.disabled = nodes.alignment.disabled = nodes.clearance.disabled = running;
-      for (const btn of editButtons) {
-        const action = btn.dataset.inspectionAction;
-        btn.disabled = running ||
-          (action === 'height' && !plan.features.point && !plan.features.plane) || (action === 'variation' && !plan.features.plane);
-      }
+      for (const btn of editButtons) btn.disabled = running;
       updateReport();
       const modelKey = [showClearance, plan.clearance, plan.features.point, plan.features.plane, selected,
         reportKey, running ? [tip.x, tip.y, tip.z].join(',') : ''].join(':');
