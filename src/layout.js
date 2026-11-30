@@ -235,7 +235,7 @@ export function layout() {
       <dt>Calibrate the master probe</dt><dd>Select Calibrate master probe in Quick Actions. Set the sphere direction and pressure limit, then confirm to mount the MasterProbe and measure the sphere. Use the Probe view to follow the tip.</dd>
       <dt>Power and reference</dt><dd>Press the red mushroom to stop. Press it again to simulate twisting it loose, then press M to enable drives. For reference travel, press Shift, Return, then F12.</dd>
       <dt>Record a point</dt><dd>Jog until the ruby touches the workpiece and the Contact light comes on. Captured points appear in the workstation. Use the right I-POS button to capture an intermediate position or teach a clearance face.</dd>
-      <dt>Console functions</dt><dd>Menu opens the built-in settings. Shift, Return, then F5 or F6 switches AUTO or MAN. The physical keypad uses the same shortcuts. The optional rotary table, articulated probe, and host function keys require their corresponding hardware or software.</dd>
+      <dt>Console functions</dt><dd>F3 removes the last probe point. Menu opens the built-in settings. Shift, Return, then F5 or F6 switches AUTO or MAN. The physical keypad uses the same shortcuts. The optional rotary table, articulated probe, and unassigned host function keys require their corresponding hardware or software.</dd>
     </dl>
   </dialog>`;
 }

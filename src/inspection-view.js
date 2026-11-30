@@ -1,6 +1,5 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { inspectionTargets } from './inspection.js';
 import { boxCorners, cadClearanceBox, planClearance } from './clearance-box.js';
 import { clearanceOutline } from './clearance-outline.js';
 import { featureOutline, originTriad } from './feature-outline.js';
@@ -56,14 +55,15 @@ export function createInspectionView(container, selectFeature) {
   const arrowMaterial = new THREE.MeshStandardMaterial({ color: 0xffdf29, emissive: 0x826400 });
   const vertical = new THREE.Vector3(0, 1, 0);
   scene.add(captured);
-  let capturedPoints, capturedPart, capturedSelection;
-  function showCaptured(points, selected) {
-    if (points === capturedPoints && part === capturedPart && selected === capturedSelection) return;
+  let capturedPoints, capturedIndices, capturedSelection;
+  function showCaptured(points, indices, selected) {
+    if (points === capturedPoints && indices === capturedIndices && selected === capturedSelection) return;
     capturedPoints = points;
-    capturedPart = part;
+    capturedIndices = indices;
     capturedSelection = selected;
     captured.clear();
-    for (const [index, point] of (points ?? []).entries()) {
+    for (const index of indices) {
+      const point = points[index];
       const feature = `captured-${index}`;
 
       const marker = new THREE.Group();
@@ -141,7 +141,7 @@ export function createInspectionView(container, selectFeature) {
     setView(view);
   }
   let latestPlan, latestFrame, latestCorners, clearanceBounds;
-  function update({ plan, selected, run, showClearance, machine, previewClearance, editingClearance }) {
+  function update({ plan, selected, run, visiblePoints, showClearance, machine, previewClearance, editingClearance }) {
     part = machine.part;
     const frame=workspaceFrame(plan,part);
     const key=JSON.stringify(frame);
@@ -169,8 +169,8 @@ export function createInspectionView(container, selectFeature) {
       fitted.clear();
       for (const record of plan.measuredFeatures??[]) fitted.add(featureOutline(record.id,fitFeature(plan,record),convert,selected===record.id));
     }
-    showCaptured(plan.surfacePoints, selected);
-    const targets=inspectionTargets(plan.features,part);
+    showCaptured(plan.surfacePoints, visiblePoints, selected);
+    const targets = run?.state === 'running' ? run.targets : [];
     for (const [i, marker] of markers.entries()) {
       const t=targets[i];
       marker.visible=Boolean(t);

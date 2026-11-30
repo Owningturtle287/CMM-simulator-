@@ -40,7 +40,7 @@ export function qualificationLayout() {
         <div><span class="qualification-label">Sphere coverage (°)</span><output class="qualification-mounted" id="qual-coverage"></output></div>
       </div>
       <div class="qualification-parameters" id="qual-custom" hidden>
-        <label>Probing dynamics (%) <input type="number" id="qual-dynamics" min="10" max="100" step="any" value="100.000000"></label>
+        <label>Probing dynamics (%) <input type="number" inputmode="none" id="qual-dynamics" min="10" max="100" step="any" value="100.000000"></label>
       </div>
       <div class="qualification-commands">
         <button type="button" id="qual-run">Qualify stylus</button>
@@ -49,8 +49,8 @@ export function qualificationLayout() {
         <button type="button" id="qual-cancel" hidden>Stop qualification</button>
       </div>
       <form id="qualification-limits" class="qualification-parameters" hidden>
-        <label>Maximum sigma (in) <input type="number" id="qual-limit-sigma" min="0" step="any" required></label>
-        <label>Maximum radius error (in) <input type="number" id="qual-limit-radius" min="0" step="any" required></label>
+        <label>Maximum sigma (in) <input type="number" inputmode="none" id="qual-limit-sigma" min="0" step="any" required></label>
+        <label>Maximum radius error (in) <input type="number" inputmode="none" id="qual-limit-radius" min="0" step="any" required></label>
         <button type="submit">Apply limits</button>
       </form>
 
@@ -95,7 +95,7 @@ export function qualificationLayout() {
             <select id="qual-step-orientation">${sphereOrientations.map(pose => `<option value="${pose.number}">Position ${pose.number} · ${pose.rotate}° rotation</option>`).join('')}</select>
           </label>
           <label>Sphere coverage (°)
-            <input type="number" id="qual-step-coverage" min="60" max="180" step="any" inputmode="decimal">
+            <input type="number" id="qual-step-coverage" min="60" max="180" step="any" inputmode="none">
           </label>
         </div>
         <div class="qualification-step-fields" data-qual-step="pressure" hidden>

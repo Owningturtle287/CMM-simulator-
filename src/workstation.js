@@ -9,7 +9,9 @@ import { alignedPoint, frameBasis, planFrame, workspaceFrame } from './alignment
 import { planClearance, resolveClearanceBox } from './clearance-box.js';
 import { clearanceLayout, setupClearance } from './clearance-setup.js';
 import { measuredFeatureLayout, setupMeasuredFeature } from './measured-feature-detail.js';
-import { featureName, finishMeasuredFeature, fitFeature, observeTouch } from './measured-features.js';
+import { deleteFeature, duplicateFeature, featureContacts, featureName, finishMeasuredFeature, fitFeature, observeTouch, undoLastTouch } from './measured-features.js';
+import { removePointLogEntries, replayFeatures } from './feature-replay.js';
+import { inspectionContextLayout, setupInspectionContext } from './inspection-context.js';
 import { featureTypes } from './feature-fit.js';
 import { baseAlignmentLayout, setupBaseAlignment } from './base-alignment.js';
 import { characteristicLayout, characteristicMenus, characteristicRibbon, setupCharacteristics } from './characteristics-editor.js';
@@ -29,7 +31,7 @@ function tool(action, glyph, label, title = label, extra = '') {
 }
 
 function row(key, glyph, label, detail = '') {
-  return `<li><button type="button" data-inspection-node="${key}">${icon(glyph)}<span>${label}</span>${detail}</button></li>`;
+  return `<li><button type="button" data-inspection-node="${key}" aria-haspopup="dialog" aria-controls="inspection-context">${icon(glyph)}<span>${label}</span>${detail}</button></li>`;
 }
 
 const expandablePlanRows = ['strategy', 'temperature'];
@@ -200,6 +202,7 @@ export function workstationLayout() {
   ${clearanceLayout()}
   ${characteristicLayout()}
   ${measuredFeatureLayout()}
+  ${inspectionContextLayout()}
   ${programFilesLayout()}`;
 }
 
@@ -251,20 +254,34 @@ export function setupWorkstation(machine, close, releaseInputs, paint, openFromM
   const positions = all('[data-inspection-axis]');
   const editor = query('.workstation-editor');
   const planLamps = Object.fromEntries(['alignment', 'clearance', 'temperature'].map(id => [id, query(`#inspection-plan-${id}-lamp`)]));
-  let plan = defaultPlan(), run, pane = 'plan', selected = '', notice = '';
+  let plan = defaultPlan(), run, replay, pane = 'plan', selected = '', notice = '';
   let view, showClearance = false, reportKey, viewKey, lastPart, programId = '', leaving;
-  let pointsRendered, pointsFrame, featuresRendered, lastCharacteristics;
+  let pointsRendered, pointsFrame, pointsVisible, featuresRendered, lastCharacteristics;
+  const noPoints = [];
   const frameKey = (frame) => frame ? JSON.stringify([frame.x, frame.y, frame.z, frameBasis(frame)]) : '';
   machine.onSurfacePoint = (point) => { observeTouch(plan, point); };
   const details = setupMeasuredFeature(machine, () => syncPlan());
   const measuredRows = query('#inspection-measured-rows');
-  measuredRows.addEventListener('click', event => {
-    const button = event.target.closest('[data-measured-feature]');
-    if (button) openMeasuredFeature(button.dataset.measuredFeature);
-  });
-  function openMeasuredFeature(id) {
+  function openMeasuredFeature(id, panel, focus) {
     showPane('features', id);
-    details.open(plan,id);
+    details.open(plan,id,panel,focus);
+  }
+  function report(feedback) {
+    notice = feedback;
+    machine.report(feedback);
+    syncPlan();
+  }
+  function undoPoint() {
+    if (machine.plan || machine.qualification?.state === 'manual') {
+      report('Finish the current operation before removing a measurement point.');
+      return false;
+    }
+    const latest = machine.points.find(point => plan.surfacePoints?.includes(point));
+    const point = undoLastTouch(plan, latest ? plan.surfacePoints.indexOf(latest) : undefined) ??
+      machine.points.find(item => item.kind === 'Measurement' && !item.fixture);
+    if (point) removePointLogEntries(machine, [point]);
+    report(point ? 'Last probe point removed.' : 'No probe point to remove.');
+    return Boolean(point);
   }
   function finishFeature() {
     if (!finishMeasuredFeature(plan)) return false;
@@ -283,6 +300,13 @@ export function setupWorkstation(machine, close, releaseInputs, paint, openFromM
     notice = feedback;
     syncPlan();
     showPane('checks');
+  });
+  const rowId = row => row.dataset.measuredFeature ?? row.dataset.editCharacteristic ?? row.dataset.inspectionNode;
+  setupInspectionContext(editor, contextActions, row => selectNode(rowId(row)));
+  dialog.addEventListener('keydown', event => {
+    if (event.key !== 'F3' || event.repeat || event.shiftKey || event.ctrlKey || event.altKey || event.metaKey) return;
+    event.preventDefault();
+    undoPoint();
   });
   const files = setupProgramFiles((next,id)=>replacePlan(next,'Program opened.',id), ()=>({plan,id:programId}), (id,name)=>{
     programId=id;plan.name=name;planInput.value=name;notice='Program saved.';syncPlan();
@@ -337,6 +361,9 @@ export function setupWorkstation(machine, close, releaseInputs, paint, openFromM
     for (const item of Object.values(nodes)) item.setAttribute('aria-current', String(item.dataset.inspectionNode === selected));
     for (const name of expandablePlanRows) nodes[name].setAttribute('aria-expanded', String(selected === name));
     for (const panel of properties) panel.hidden = panel.dataset.inspectionProperties !== selected;
+    for (const button of all('[data-measured-feature], [data-edit-characteristic]')) {
+      button.setAttribute('aria-current', String(rowId(button) === selected));
+    }
   }
 
   function showPane(id, node = '') {
@@ -360,16 +387,22 @@ export function setupWorkstation(machine, close, releaseInputs, paint, openFromM
 
   function syncCapturedPoints() {
     const points = plan.surfacePoints;
-    const frame = points?.length ? workspaceFrame(plan, machine.part) : null;
+    const active = plan.measuredFeatures?.at(-1);
+    const openId = details.openId ?? replay?.activeId;
+    const indices = (openId ? plan.measuredFeatures?.find(row => row.id === openId) :
+      active && !active.closed ? active : undefined)?.points ?? noPoints;
+    const frame = indices.length ? workspaceFrame(plan, machine.part) : null;
     const frameId = frameKey(frame) + plan.alignment.zero;
-    if (points === pointsRendered && frameId === pointsFrame) return;
+    if (points === pointsRendered && frameId === pointsFrame && indices === pointsVisible) return;
     pointsRendered = points;
+    pointsVisible = indices;
     pointsFrame = frameId;
     viewKey = undefined;
-    query('#inspection-surface-points').hidden = !points?.length;
-    text(query('#inspection-probed-count'), String(points?.length ?? 0));
+    query('#inspection-surface-points').hidden = !indices.length;
+    text(query('#inspection-probed-count'), String(indices.length));
     text(query('#inspection-probed-frame'), frame ? 'Base Alignment · inches' : 'CMM coordinates · inches');
-    capturedList.innerHTML = (points ?? []).map((point, index) => {
+    capturedList.innerHTML = indices.map(index => {
+      const point = points[index];
       const locationPoint = alignedPoint(point, frame ?? cmmOrigin, !frame || plan.alignment.zero);
       const normalVector = alignedPoint(point.normal, frame, false);
       const location = axes.map((axis) => formatInches(locationPoint[axis])).join(' ');
@@ -392,6 +425,9 @@ export function setupWorkstation(machine, close, releaseInputs, paint, openFromM
       button.type = 'button';
       button.className = 'inspection-measured-row';
       button.dataset.measuredFeature = record.id;
+      button.setAttribute('aria-haspopup', 'dialog');
+      button.setAttribute('aria-controls', 'inspection-context');
+      button.setAttribute('aria-current', String(selected === record.id));
       const name = document.createElement('span');
       name.textContent = featureName(plan, record);
       const badge = document.createElement('small');
@@ -417,6 +453,7 @@ export function setupWorkstation(machine, close, releaseInputs, paint, openFromM
     if (!lastCharacteristics || currentCharacteristics.some((value, index) => value !== lastCharacteristics[index])) {
       lastCharacteristics = currentCharacteristics;
       characteristics.render(plan);
+      for (const button of all('[data-edit-characteristic]')) button.setAttribute('aria-current', String(rowId(button) === selected));
       updateCharacteristicReport();
     }
     text(query('#inspection-feature-count'), String(features));
@@ -443,7 +480,7 @@ export function setupWorkstation(machine, close, releaseInputs, paint, openFromM
   }
 
   function replacePlan(next, feedback, id = '') {
-    if (run?.state === 'running') return;
+    if (run?.state === 'running' || replay) return;
     clearance.reset(plan);
     plan = next;
     programId = id;
@@ -484,9 +521,9 @@ export function setupWorkstation(machine, close, releaseInputs, paint, openFromM
     query('[data-inspection-action="show-clearance"]').setAttribute('aria-pressed', String(show));
   }
 
-  function startRun() {
+  function startRun(program = plan) {
     releaseInputs();
-    const next = runInspection(machine, plan);
+    const next = runInspection(machine, program);
     if (!next) {
       notice = machine.message;
       return;
@@ -494,8 +531,116 @@ export function setupWorkstation(machine, close, releaseInputs, paint, openFromM
     run = next;
     reportKey = undefined;
     notice = '';
-    showPane('features', plan.features.point ? 'point' : 'plane');
+    showPane('features', program.features.point ? 'point' : 'plane');
     showResults(false);
+  }
+
+  function references(check) {
+    return [check.first, check.second, check.datum1, check.datum2, check.datum3, ...(check.members ?? [])].filter(Boolean);
+  }
+
+  function executeRecords(records, characteristic) {
+    releaseInputs();
+    const next = replayFeatures(machine, plan, records, () => {
+      notice = 'Recorded probing complete.';
+      if (characteristic) showResults(true);
+      syncPlan();
+    });
+    if (!next) { notice = machine.message; return; }
+    finishMeasuredFeature(plan);
+    replay = next;
+    if (!characteristic) showPane('features', records[0].id);
+  }
+
+  function executeCharacteristic(check) {
+    const dependencies = new Set();
+    const visited = new Set();
+    function collect(entry) {
+      if (!entry || visited.has(entry.id)) return;
+      visited.add(entry.id);
+      for (const id of references(entry)) {
+        if (id.startsWith('touch:')) {
+          const index = Number(id.slice(6));
+          const owner = plan.measuredFeatures?.find(record => record.points.includes(index));
+          if (owner) dependencies.add(owner.id);
+        } else dependencies.add(id);
+      }
+      for (const id of entry.inputs ?? []) collect(plan.characteristics.find(source => source.id === id));
+    }
+    collect(check);
+    const records = (plan.measuredFeatures ?? []).filter(row => dependencies.has(row.id));
+    if (records.length) return executeRecords(records, true);
+    updateCharacteristicReport();
+    showResults(true);
+    const result = evaluateCharacteristic(plan, machine.part, check);
+    report(result.issue || 'Characteristic evaluated.');
+  }
+
+  function contextActions(button) {
+    const id = rowId(button);
+    const record = plan.measuredFeatures?.find(item => item.id === id);
+    const check = plan.characteristics.find(item => item.id === id);
+    const busy = Boolean(machine.plan || machine.qualification?.state === 'manual');
+    const useText = (names, alignment = false) => {
+      const used = [...(alignment ? ['Base Alignment'] : []), ...names];
+      return used.length ? 'Used by ' + used.join(', ') + '.' : 'No plan items reference this item.';
+    };
+    if (record) {
+      return { name: featureName(plan,record), actions: [
+        { label: 'Open', run: () => openMeasuredFeature(id) },
+        { label: 'Execute', disabled: busy || !featureContacts(plan,record).length, run: () => executeRecords([record]) },
+        { label: 'Rename', run: () => openMeasuredFeature(id, 'geometry', 'name') },
+        { label: 'Strategy', run: () => openMeasuredFeature(id, 'strategy') },
+        { label: 'Evaluation', run: () => openMeasuredFeature(id, 'evaluation') },
+        { label: 'Clearance data', run: () => openMeasuredFeature(id, 'geometry', 'clearance') },
+        { label: 'Check use', report: () => useText(plan.characteristics.filter(item => references(item).some(ref =>
+          ref === id || (ref.startsWith('touch:') && record.points.includes(Number(ref.slice(6)))))).map(item => item.name),
+          Object.values(plan.alignment).includes(id)) },
+        { label: 'Copy with strategy', disabled: busy || !featureContacts(plan,record).length, run: () => {
+          duplicateFeature(plan,id);
+          report('Feature copied with its probing strategy.');
+        } },
+        { label: 'Delete actuals', destructive: true, disabled: busy || !record.points.length, run: () => {
+          removePointLogEntries(machine, deleteFeature(plan,id,true));
+          report('Actuals removed. The probing strategy is ready to execute.');
+        } },
+        { label: 'Delete', destructive: true, disabled: busy, run: () => {
+          removePointLogEntries(machine, deleteFeature(plan,id));
+          selectNode('');
+          report('Feature deleted.');
+        } },
+      ] };
+    }
+    if (check) {
+      return { name: check.name, actions: [
+        { label: 'Open', run: () => characteristics.open(id) },
+        { label: 'Execute', disabled: busy, run: () => executeCharacteristic(check) },
+        { label: 'Rename', run: () => characteristics.open(id,true) },
+        { label: 'Show result', run: () => showResults(true) },
+        { label: 'Check use', report: () => useText(plan.characteristics.filter(item => item.inputs?.includes(id)).map(item => item.name)) },
+        { label: 'Copy with references', disabled: busy || plan.characteristics.length >= 150, run: () => {
+          const copy = { ...check, id: 'check:' + crypto.randomUUID(), name: check.name.slice(0, 59) + ' copy' };
+          plan.characteristics = [...plan.characteristics, copy];
+          report('Characteristic copied with its feature references.');
+        } },
+        { label: 'Delete', destructive: true, disabled: busy, run: () => {
+          plan.characteristics = plan.characteristics.filter(item => item.id !== id);
+          selectNode('');
+          report('Characteristic deleted.');
+        } },
+      ] };
+    }
+    const kind = Object.hasOwn(featureNames,id) ? 'features' : 'checks';
+    if (!plan[kind][id]) return null;
+    return { name: featureNames[id] ?? checkNames[id], actions: [
+      { label: 'Open', run: () => showPane(kind,id) },
+      { label: 'Execute', disabled: busy, run: () => {
+        const features = kind === 'features' ? { point: id === 'point', plane: id === 'plane' } :
+          { point: id === 'height' && plan.features.point, plane: id === 'variation' || !plan.features.point };
+        startRun({ ...plan, features, checks: kind === 'checks' ? { [id]: true } : {} });
+      } },
+      { label: 'Delete', destructive: true, disabled: busy, run: () => removeDefinition(kind,id) },
+    ] };
   }
 
   const actions = {
@@ -510,8 +655,8 @@ export function setupWorkstation(machine, close, releaseInputs, paint, openFromM
     iso: () => setCamera('iso'), top: () => setCamera('top'), front: () => setCamera('front'),
     fit: () => view?.fit(),
     'show-clearance': () => toggleClearance(!showClearance),
-    run: startRun,
-    stop: () => { if (machine.plan === run?.motion) machine.abort(); },
+    run: () => startRun(),
+    stop: () => { if (machine.plan === run?.motion || machine.plan === replay?.motion) machine.abort(); },
     results: () => showResults(resultPanel.hidden),
   };
   for (const btn of all('[data-inspection-action]')) btn.addEventListener('click', actions[btn.dataset.inspectionAction]);
@@ -625,11 +770,19 @@ export function setupWorkstation(machine, close, releaseInputs, paint, openFromM
     close: leave,
     captureClearance: clearance.capture,
     finishFeature,
+    undoPoint,
     get collectingFeature() { return Boolean(plan.measuredFeatures?.length && !plan.measuredFeatures.at(-1).closed); },
     update() {
       clearance.update();
       if (run?.state === 'running' && machine.plan !== run.motion) run.state = 'stopped';
-      const running = run?.state === 'running';
+      if (replay && machine.plan !== replay.motion) {
+        if (!replay.complete) {
+          replay.discard();
+          notice = machine.message;
+        }
+        replay = null;
+      }
+      const running = run?.state === 'running' || Boolean(replay);
       const status = machine.stopped ? 'E-stop latched' : machine.fault ? 'Obstruction' :
         machine.plan ? machine.speed ? 'Automatic travel' : 'Speed override at 0%' : machine.drives ? `Machine ready · ${machine.mode}` : 'Drives disabled';
       if (!dialog.open) return;
@@ -651,10 +804,6 @@ export function setupWorkstation(machine, close, releaseInputs, paint, openFromM
       else syncCapturedPoints();
       const cameraText = viewName.textContent.split(' · ')[0];
       text(viewName, `${cameraText} · ${workspaceFrame(plan, machine.part) ? 'Base Alignment' : 'CMM coordinates'}`);
-      for (const button of measuredRows.querySelectorAll('button')) {
-        const active = String(selected === button.dataset.measuredFeature);
-        if (button.getAttribute('aria-current') !== active) button.setAttribute('aria-current', active);
-      }
       text(message, machine.plan || pane === 'cmm' ? machine.message : notice || blocker || 'Ready to run the measurement plan.');
       const tip = cmmCoordinates(machine.tipPosition);
       for (const position of positions) text(position, formatInches(tip[position.dataset.inspectionAxis]));
@@ -672,7 +821,7 @@ export function setupWorkstation(machine, close, releaseInputs, paint, openFromM
         if (button.getAttribute('aria-pressed') !== active) button.setAttribute('aria-pressed', active);
       }
       if (view && modelKey !== viewKey) {
-        view.update({ plan, selected, run, showClearance, machine,
+        view.update({ plan, selected, run, showClearance, machine, visiblePoints: pointsVisible,
           previewClearance: clearance.preview(), editingClearance: clearance.openForPreview });
         viewKey = modelKey;
       }

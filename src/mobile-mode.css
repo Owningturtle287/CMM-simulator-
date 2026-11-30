@@ -303,8 +303,8 @@
   display: grid;
   gap: 3px;
 }
-.touch-action-row { grid-template-columns: repeat(5, minmax(0, 1fr)); }
-.touch-action-row button { gap: 2px; }
+.touch-action-row { grid-template-columns: repeat(4, minmax(0, 1fr)) minmax(0, .76fr) minmax(0, .88fr); }
+.touch-action-row button { gap: 2px; padding-inline: 1px; }
 .touch-action-row button svg { font-size: clamp(12px, 1.8vw, 19px); }
 .touch-action-row button small { font-size: .84em; }
 .touch-action-row button[data-key="drives"][aria-pressed="true"] { background: linear-gradient(#e2f5e9, #badecb); color: #164935; }

@@ -25,7 +25,7 @@ const shapeOptions = Object.entries(shapes)
   .map(([key, shape]) => `<option value="${key}">${shape.label}</option>`)
   .join('');
 const length = (label, id, value = '') =>
-  `<label>${label}<input id="${id}" type="number" step="any" inputmode="decimal" value="${value}"></label>`;
+  `<label>${label}<input id="${id}" type="number" step="any" inputmode="none" value="${value}"></label>`;
 
 const axisText = (axis, suffix) =>
   `<span data-part-axis="${axis}" data-axis-suffix="${suffix}">${axis === 'first' ? 'X' : 'Y'}${suffix}</span>`;
@@ -84,9 +84,9 @@ export function partEditorLayout() {
               <label>Pattern<select id="part-pattern"><option value="">Single</option><option value="linear">Linear array</option><option value="matrix">Matrix array</option><option value="polar">Polar array</option></select></label>
               <div id="part-pattern-fields" hidden>
                 <div class="part-fields">
-                  <label id="part-count-field">Count<input id="part-pattern-count" type="number" min="2" max="${maxPatternCount}" step="1" value="4"></label>
-                  <label id="part-column-field" hidden>${axisText('first', ' count')}<input id="part-columns" type="number" min="2" max="12" step="1" value="2"></label>
-                  <label id="part-row-field" hidden>${axisText('second', ' count')}<input id="part-rows" type="number" min="2" max="12" step="1" value="2"></label>
+                  <label id="part-count-field">Count<input id="part-pattern-count" type="number" inputmode="none" min="2" max="${maxPatternCount}" step="1" value="4"></label>
+                  <label id="part-column-field" hidden>${axisText('first', ' count')}<input id="part-columns" type="number" inputmode="none" min="2" max="12" step="1" value="2"></label>
+                  <label id="part-row-field" hidden>${axisText('second', ' count')}<input id="part-rows" type="number" inputmode="none" min="2" max="12" step="1" value="2"></label>
                   <div id="part-linear-u">${axisLength('first', ' spacing (in)', 'part-step-u', '0.500000')}</div>
                   <div id="part-linear-v">${axisLength('second', ' spacing (in)', 'part-step-v', '0.000000')}</div>
                   <div id="part-polar-radius">${length('Radius (in)', 'part-radius', '0.625000')}</div>

@@ -125,9 +125,9 @@ export function setupMeasuredFeature(machine,onEdit) {
     $('copy').disabled=!fit;
     $('values').innerHTML=rows.map(row=>`<tr>
       <th scope="row">${row.label} <small>${row.unit??'in'}</small></th>
-      <td><input type="number" step="any" inputmode="decimal" data-nominal="${row.key}" aria-label="Nominal ${row.label}" value="${nominal[row.key]??''}"></td>
+      <td><input type="number" step="any" inputmode="none" data-nominal="${row.key}" aria-label="Nominal ${row.label}" value="${nominal[row.key]??''}"></td>
       <td><output data-actual="${row.key}" aria-label="Actual ${row.label}">${fmt(row.value,row.unit)}</output></td>
-      <td><input type="number" step="any" min="0" inputmode="decimal" data-tolerance="${row.key}" aria-label="Tolerance ${row.label}" value="${tolerances[row.key]??''}"></td></tr>`).join('');
+      <td><input type="number" step="any" min="0" inputmode="none" data-tolerance="${row.key}" aria-label="Tolerance ${row.label}" value="${tolerances[row.key]??''}"></td></tr>`).join('');
     for(const row of rows) compare(row);
     const stats=featureStatistics(fit);
     for (const key of ['sigma','form','min','max']) $(key).value=fmt(stats?.[key]);
@@ -142,6 +142,7 @@ export function setupMeasuredFeature(machine,onEdit) {
       fit?.type==='point'?'A single touch has no form result.':fit?`Probe more than ${featureTypes[fit.type].minimum} distinct points to calculate form.`:'No stable geometry has been identified.';
     $('residuals').innerHTML=stats?fit.residuals.map((residual,index)=>`<tr><th>${fit.unique[index].index+1}</th><td>${fmt(residual)}</td></tr>`).join(''):'';
     $('status').textContent=fit?.provisional?`${fit.count} points on the first level. Continue probing at the second level.`:
+      !record.points.length && record.strategy?.length ? 'No actuals. Use Execute to run the recorded strategy.' :
       !fit?'Touches are saved. Add points on one surface for a stable fit.':'';
   }
 
@@ -176,11 +177,11 @@ export function setupMeasuredFeature(machine,onEdit) {
     const name=$('name').value.trim();
     if(!name){$('name').focus();return;}
     editMeasuredFeature(plan,record.id,{ name,comment:$('comment').value,reference,clearance:$('clearance').value,
-      nominal:values('nominal'),tolerances:values('tolerance') });
+      nominal:rows.length ? values('nominal') : record.nominal, tolerances:rows.length ? values('tolerance') : record.tolerances });
     onEdit();
     dialog.close();
   });
-  return { open(current,id) {
+  return { get openId() { return dialog.open ? record?.id : undefined; }, open(current,id,panel='geometry',focus) {
     const next=current.measuredFeatures?.find(record=>record.id===id);
     if(!next||dialog.open)return;
     plan=current;
@@ -188,8 +189,9 @@ export function setupMeasuredFeature(machine,onEdit) {
     fit=fitFeature(plan,record);
     $('icon').innerHTML=icon(featureTypes[fit?.type]?.glyph??'target');
     dialog.querySelector('h2').textContent=featureTypes[fit?.type]?.name??'Measured feature';
-    tab('geometry');
+    tab(panel);
     reset();
     dialog.showModal();
+    if (focus) $(focus).focus();
   } };
 }

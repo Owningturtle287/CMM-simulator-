@@ -32,6 +32,7 @@ export function mobileConsole(joystick, joystickButton, logo) {
           ${key('lock-toggle', `${icon('unlock')}<span id="touch-lock-label">Lock jog</span>`, 'Lock or unlock joysticks')}
           ${key('slow', `${icon('slow')}<span>Slow</span>`, 'SLOW · probing speed and collision recovery')}
           ${key('point', `${icon('point')}<span>M-Point</span>`, 'M-Point · record a 3D point')}
+          ${key('f3', '<span>F3</span><small>Undo</small>', 'F3 · Remove last probe point')}
           ${key('side', 'Side<small id="touch-side-label">Front</small>', 'Change operating side')}
         </div>
         <div class="touch-speed">

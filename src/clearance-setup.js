@@ -6,7 +6,7 @@ import { icon } from './icons.js';
 export function clearanceLayout() {
   const inputs = (sign) => clearanceOrder.filter(key => key[0] === sign).map(key => {
     const label = key.replace('-', '−');
-    return `<label class="cp-face-label"><span>${label}</span><input type="number" step="any" inputmode="decimal" data-cp-face="${key}" aria-label="${label} clearance in inches"></label>`;
+    return `<label class="cp-face-label"><span>${label}</span><input type="number" step="any" inputmode="none" data-cp-face="${key}" aria-label="${label} clearance in inches"></label>`;
   }).join('');
   return `<dialog id="clearance-dialog" aria-labelledby="clearance-title">
     <form id="clearance-form" novalidate>
@@ -16,7 +16,7 @@ export function clearanceLayout() {
       <div class="cp-content">
         <div class="cp-frame-row">
           <strong class="cp-frame">CMM coordinates</strong>
-          <label>CAD offset (in)<input id="cp-margin" type="number" step="any" min="0" inputmode="decimal" value="0.400000"></label>
+          <label>CAD offset (in)<input id="cp-margin" type="number" step="any" min="0" inputmode="none" value="0.400000"></label>
           <button type="button" id="cp-cad">Clearance Plane from CAD model</button>
         </div>
         <div class="cp-box-fields">

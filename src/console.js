@@ -19,8 +19,9 @@ export class Console {
   sessionName = 'ACCURA';
   keys = new Set();
 
-  constructor(machine) {
+  constructor(machine, undoPoint) {
     this.machine = machine;
+    this.undoPoint = undoPoint;
     this.root = this.menuTree();
   }
 
@@ -134,7 +135,9 @@ export class Console {
       const number = Number(key.slice(1));
       const extended = this.extended || (this.keys.has('Shift') && this.keys.has('Enter'));
       this.shift = this.extended = false;
-      return extended ? this.extendedFunction(number) : m.report(`F${number} sent to the host. Connect measuring software to assign it.`);
+      if (extended) return this.extendedFunction(number);
+      if (number === 3 && this.undoPoint) return this.undoPoint();
+      return m.report(`F${number} sent to the host. Connect measuring software to assign it.`);
     }
     if (key === 'return' && this.shift) {
       this.extended = true;

@@ -55,7 +55,7 @@ export function characteristicLayout() {
   </dialog>`;
 }
 
-const number = (key, label) => `<label class="characteristic-field">${label}<input type="number" name="${key}" step="any" inputmode="decimal" aria-label="${label}"></label>`;
+const number = (key, label) => `<label class="characteristic-field">${label}<input type="number" name="${key}" step="any" inputmode="none" aria-label="${label}"></label>`;
 const select = (key, label, options) => `<label class="characteristic-field">${label}<select name="${key}" aria-label="${label}">${Object.entries(options).map(([key, text]) => `<option value="${key}">${text}</option>`).join('')}</select></label>`;
 const records = (key, title) => `<fieldset class="characteristic-choices" data-choices="${key}"><legend>${title}</legend><div></div></fieldset>`;
 const selection = (key, title) => `<div class="characteristic-geometry-picker">
@@ -165,10 +165,6 @@ export function setupCharacteristics(machine, workstation, planForEditor, change
     button?.focus();
   });
   workstation.addEventListener('close', closeMenu);
-  list.addEventListener('click', event => {
-    const row = event.target.closest('[data-edit-characteristic]');
-    if (row) open(null, row.dataset.editCharacteristic);
-  });
 
   function choices(key, values, selected) {
     const target = form.querySelector(`[data-choices="${key}"] > div`);
@@ -211,7 +207,7 @@ export function setupCharacteristics(machine, workstation, planForEditor, change
     }
   }
 
-  function open(type, id) {
+  function open(type, id, rename = false) {
     if (dialog.open) return;
     plan = planForEditor();
     const previous = id ? plan.characteristics?.find(check => check.id === id) : null;
@@ -239,6 +235,7 @@ export function setupCharacteristics(machine, workstation, planForEditor, change
     get('error').textContent = '';
     updateActual();
     dialog.showModal();
+    if (rename) input('name').focus();
   }
 
   function read() {
@@ -316,6 +313,7 @@ export function setupCharacteristics(machine, workstation, planForEditor, change
 
   return {
     closeMenu,
+    open: (id, rename) => open(null, id, rename),
     setRunning(running) {
       for (const button of ribbon) if (button.disabled !== running) button.disabled = running;
       if (running && popups.some(menu => !menu.hidden)) closeMenu();
@@ -332,6 +330,8 @@ export function setupCharacteristics(machine, workstation, planForEditor, change
         row.type = 'button';
         row.className = 'inspection-measured-row characteristic-row';
         row.dataset.editCharacteristic = check.id;
+        row.setAttribute('aria-haspopup', 'dialog');
+        row.setAttribute('aria-controls', 'inspection-context');
         row.setAttribute('aria-label', check.name);
         const lamp = result.pass === false ? 'fault' : result.values.length ? 'ready' : 'motion';
         row.innerHTML = `<i class="inspection-lamp" data-state="${lamp}" aria-hidden="true"></i>${icon(characteristicSpecs[check.type].gdt ? 'toleranceFrame' : 'range')}`;

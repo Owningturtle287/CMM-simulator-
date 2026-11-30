@@ -60,7 +60,7 @@ export function inspectionBlocker(machine, plan) {
   const clearance = planClearance(plan, machine);
   if (clearance.issue) return clearance.issue;
   if (!plan.features.point && !plan.features.plane) return plan.measuredFeatures?.length
-    ? 'Measured features use manual probing.' : 'Probe the workpiece to build features.';
+    ? 'Double-click a feature or characteristic and choose Execute.' : 'Probe the workpiece to build features.';
 
   if (!machine.drives || machine.stopped) return 'Enable the drives to run the plan.';
   if (machine.mode !== 'AUTO') return 'Set the controller to AUTO.';
