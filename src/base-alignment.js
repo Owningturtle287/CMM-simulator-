@@ -91,7 +91,8 @@ export function setupBaseAlignment(machine, apply, viewMachine) {
   const instruction = 'Touch the part top to capture two points. Touch the origin first, then a point along +X. Reopen Base Alignment to apply them.';
   let plan, draft, capture, datumDraft = [];
   const manualAxes = new Set();
-  const fits = () => [...datumDraft, ...measuredDatums(plan)].filter(datum => sameFixture(datum.fixture, machine.part));
+  const savedDatums = () => [...datumDraft, ...measuredDatums(plan)];
+  const fits = () => savedDatums().filter(datum => !machine.part || sameFixture(datum.fixture, machine.part));
   const touches = () => (plan.surfacePoints ?? []).filter(point => sameFixture(point.fixture, machine.part));
   const referenceFrame = () => datumAlignment(draft, plan.features, machine.part, fits());
 
@@ -145,6 +146,7 @@ export function setupBaseAlignment(machine, apply, viewMachine) {
     const id = get('fit-library').value;
     if (!id) return;
     datumDraft = datumDraft.filter(datum => datum.id !== id);
+    if (datums.some(field => draft[field] === id)) draft.measured = null;
     for (const field of datums) if (draft[field] === id) {
       draft[field] = '';
       manualAxes.delete(field + 'Axis');
@@ -164,9 +166,14 @@ export function setupBaseAlignment(machine, apply, viewMachine) {
   }
 
   function populate() {
+    const byId = new Map(savedDatums().map(datum => [datum.id, datum.name]));
+    const available = fits();
     for (const field of datums) {
-      const choices = availableAlignmentReferences(field, plan.features, fits());
-      get(field).replaceChildren(new Option('', ''), ...choices.map(ref => new Option(alignmentReferences[ref] ?? fits().find(datum => datum.id === ref).name, ref)));
+      const choices = availableAlignmentReferences(field, plan.features, available);
+      const assigned = draft[field];
+      if (assigned && !choices.includes(assigned)) choices.push(assigned);
+      get(field).replaceChildren(new Option('', ''), ...choices.map(ref =>
+        new Option(alignmentReferences[ref] ?? byId.get(ref) ?? 'Saved datum', ref)));
     }
     for (const key of textFields) get(key).value = draft[key];
     for (const key of preferences) get(key).checked = draft[key];
@@ -177,13 +184,15 @@ export function setupBaseAlignment(machine, apply, viewMachine) {
     execute.textContent = capture ? 'Apply recorded touches' : 'Execute Manual Run Now';
     get('automatic').disabled = draft.manual;
     const ready = draft.manual && draft.measured || referenceFrame();
-    status.textContent = message || (capture ? instruction : ready
+    const offline = !machine.part && (ready || draft.preset || draft.measured ||
+      draft.spatial && draft.x && draft.y && draft.z);
+    status.textContent = message || (capture ? instruction : offline ? 'Saved alignment · place the workpiece to use it on the machine.' : ready
       ? draft.manual ? 'Recorded alignment ready' : draft.preset ? 'Placed part frame selected' : 'Datum assignment ready'
       : 'Choose a spatial datum and three origins. Add planar rotation when the part needs clocking.');
   }
 
   function finish(message) {
-    if (!draft.manual) draft.measured = referenceFrame();
+    if (!draft.manual) draft.measured = referenceFrame() ?? (!machine.part ? draft.measured : null);
     apply(savedAlignment(draft), message, datumDraft);
     capture = null;
     dialog.close();

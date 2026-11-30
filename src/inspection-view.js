@@ -4,7 +4,7 @@ import { inspectionTargets } from './inspection.js';
 import { boxCorners, cadClearanceBox, planClearance } from './clearance-box.js';
 import { clearanceOutline } from './clearance-outline.js';
 import { featureOutline, originTriad } from './feature-outline.js';
-import { frameBasis, planFrame } from './alignment.js';
+import { frameBasis, workspaceFrame } from './alignment.js';
 import { fitFeature } from './measured-features.js';
 import { createSoftwareView } from './software-view.js';
 
@@ -142,7 +142,7 @@ export function createInspectionView(container, selectFeature) {
   let latestPlan, latestFrame, latestCorners, clearanceBounds;
   function update({ plan, selected, run, showClearance, machine, previewClearance, editingClearance }) {
     part = machine.part;
-    const frame=planFrame(plan,part);
+    const frame=workspaceFrame(plan,part);
     const key=JSON.stringify(frame);
     latestPlan=plan;
     latestFrame=frame;

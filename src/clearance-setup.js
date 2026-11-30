@@ -1,6 +1,6 @@
 import { alignedPoint } from './alignment.js';
 import { formatInches, millimetersPerInch } from './calibration.js';
-import { boxFrame, cadClearanceBox, clearanceIssue, clearanceOrder, planClearance, previewClearanceBox, savedBox, teachPlane, testClearancePlane } from './clearance-box.js';
+import { boxFrame, cadClearanceBox, clearanceIssue, clearanceOrder, orderClearanceFaces, planClearance, previewClearanceBox, reversedClearanceAxes, savedBox, teachPlane, testClearancePlane } from './clearance-box.js';
 import { icon } from './icons.js';
 
 export function clearanceLayout() {
@@ -20,10 +20,11 @@ export function clearanceLayout() {
           <button type="button" id="cp-cad">Clearance Plane from CAD model</button>
         </div>
         <div class="cp-box-fields">
-          <fieldset><legend>Positive faces (in)</legend>${inputs('+')}</fieldset>
-          <fieldset><legend>Negative faces (in)</legend>${inputs('-')}</fieldset>
+          <fieldset><legend>+ faces · max (in)</legend>${inputs('+')}</fieldset>
+          <fieldset><legend>− faces · min (in)</legend>${inputs('-')}</fieldset>
         </div>
         <p class="cp-preview-key" id="cp-preview-key" hidden>Light blue marks estimated faces.</p>
+        <button type="button" id="cp-order" hidden>Order faces</button>
         <div class="cp-commands">
           <button type="button" id="cp-teach">Teach with I-POS</button>
           <label>Test face<select id="cp-test-face" aria-label="Test face">${clearanceOrder.map(key => `<option>${key}</option>`).join('')}</select></label>
@@ -75,6 +76,7 @@ export function setupClearance(machine, apply, viewMachine, returnToWorkstation,
   function refreshPreview() {
     const preview = draftPreview();
     get('preview-key').hidden = !preview || preview.confirmed.length === clearanceOrder.length;
+    get('order').hidden = !reversedClearanceAxes(draft).length;
     previewChanged();
   }
   function refresh(note = '') {
@@ -101,6 +103,10 @@ export function setupClearance(machine, apply, viewMachine, returnToWorkstation,
     refresh('Enter new values in the selected alignment.');
   });
   get('margin').addEventListener('input', refreshPreview);
+  get('order').addEventListener('click', () => {
+    draft = orderClearanceFaces(draft);
+    refresh();
+  });
   get('cad').addEventListener('click', () => {
     const next = cadClearanceBox(machine.part, draft.alignment, frame(), get('margin').valueAsNumber * millimetersPerInch);
     if (!next) return write(get('status'), 'Select a valid alignment and enter a nonnegative CAD offset.');
@@ -166,10 +172,12 @@ export function setupClearance(machine, apply, viewMachine, returnToWorkstation,
       return;
     }
     const { index } = session;
-    const key = clearanceOrder[index]?.replace('-', '−');
+    const axis = clearanceOrder[index]?.[1];
     const corner = index < 3 ? 'Top rear right' : 'Bottom front left';
     write(get('progress'), `${index} / 6`);
-    write(get('instruction'), key ? `${corner} · Press right I-POS for ${key}.` : 'Six faces captured. Review the box and press OK to save.');
+    write(get('instruction'), axis
+      ? `${corner} · Press right I-POS to record ${axis} in the ${draft.alignment === 'base' ? 'Base Alignment' : 'Machine frame'}.`
+      : 'Six faces captured and assigned by coordinate. Review the box and press OK to save.');
     const tip = machine.tipPosition;
     if (session.index !== session.previewIndex || ['x','y','z'].some(axis => tip[axis] !== session.lastTip?.[axis])) {
       const moved = ['x','y','z'].some(axis => tip[axis] !== session.anchor[axis]);
@@ -232,11 +240,10 @@ export function setupClearance(machine, apply, viewMachine, returnToWorkstation,
         warn('Position not captured. Retract from contact, clear any fault, and enable the drives before pressing I-POS again.');
         return false;
       }
-      const key = clearanceOrder[session.index];
+      const axis = clearanceOrder[session.index][1];
       draft = teachPlane(draft, session.frame, machine.tipPosition, session.index++);
-      inputs[key].value = formatInches(draft.planes[key]);
       warn();
-      machine.report(`Clearance ${key} recorded.`);
+      machine.report(`Clearance ${axis} coordinate recorded.`);
       if (session.index === 3) session.anchor = machine.tipPosition;
       update();
       return true;

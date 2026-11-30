@@ -63,11 +63,11 @@ export function availableAlignmentReferences(field, features, datums = []) {
 }
 
 function getDatums(features, part, datums) {
-  const stock = features.point || features.plane ? stockTargets(part) : {};
-  const references = Object.fromEntries(datums.filter((datum) => sameFixture(datum.fixture, part)).map((datum) => [datum.id, datum]));
+  const stock = part && (features.point || features.plane) ? stockTargets(part) : {};
+  const references = Object.fromEntries(datums.filter(datum => !part || sameFixture(datum.fixture, part)).map(datum => [datum.id, datum]));
   if (features.point && stock.point) references.point = fitDatum('point', [stock.point]);
   if (features.plane) {
-    references.plane = fitDatum('plane', stock.plane);
+    if (stock.plane) references.plane = fitDatum('plane', stock.plane);
     references['fixture-x'] = { type: 'line', axis: coordinates(unit[0]) };
     references['fixture-y'] = { type: 'line', axis: coordinates(unit[1]) };
   }
@@ -133,8 +133,13 @@ function originConstraint(reference, axis) {
 }
 
 export function datumAlignment(alignment, features, part, datums = []) {
-  if (!part) return null;
-  if (alignment.preset) return { x: part.x, y: part.y, z: 0, heading: 0, vertical: 1 };
+  if (alignment.preset) return part ? { x: part.x, y: part.y, z: 0, heading: 0, vertical: 1 } : null;
+  if (!part) {
+    const used = new Set(Object.keys(alignmentFields).map(field => alignment[field]));
+    const fixtures = datums.filter(datum => used.has(datum.id)).map(datum => datum.fixture);
+    const first = fixtures[0];
+    if (!first || fixtures.some(fixture => fixture?.name !== first.name || fixture.x !== first.x || fixture.y !== first.y)) return null;
+  }
   const reference = getDatums(features, part, datums);
   const primary = reference[alignment.spatial];
   const { spatialAxis, planarAxis } = suggestAxes(alignment, reference);
@@ -174,6 +179,14 @@ export function alignmentFrame(alignment, features, part, datums = []) {
 
 export function planFrame(plan, part) {
   return alignmentFrame(plan.alignment, plan.features, part, [...(plan.datums??[]), ...measuredDatums(plan)]);
+}
+
+// Saved geometry can be inspected before placement. Machine motion still uses planFrame.
+export function workspaceFrame(plan, part) {
+  if (part) return planFrame(plan, part);
+  if (plan.alignment.measured) return plan.alignment.measured;
+  if (plan.alignment.manual) return null;
+  return datumAlignment(plan.alignment, plan.features, null, [...(plan.datums ?? []), ...measuredDatums(plan)]);
 }
 
 export function manualAlignmentFromPoints(points, part) {

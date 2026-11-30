@@ -6,6 +6,18 @@ import { axes, travel } from './machine.js';
 export const clearanceOrder = ['+Z', '+Y', '+X', '-Z', '-Y', '-X'];
 export const clearanceLimits = { min: 10, max: 150 }; // Older programs saved a single height offset.
 
+export function reversedClearanceAxes(box) {
+  return ['X', 'Y', 'Z'].filter(axis => box.planes['+' + axis] < box.planes['-' + axis]);
+}
+
+export function orderClearanceFaces(box) {
+  const planes = { ...box.planes };
+  for (const axis of reversedClearanceAxes(box)) {
+    [planes['+' + axis], planes['-' + axis]] = [planes['-' + axis], planes['+' + axis]];
+  }
+  return { ...box, planes };
+}
+
 export function savedBox(box) {
   if (!box || !['base', 'machine'].includes(box.alignment) || !clearanceOrder.every(key => Number.isFinite(box.planes?.[key]))) return null;
   const planes = Object.fromEntries(clearanceOrder.map(key => [key, box.planes[key]]));
@@ -87,6 +99,24 @@ export function previewClearanceBox(box, frame, part, margin, position, nextFace
     }
   }
   for (const key of confirmed) planes[key] = box.planes[key];
+  if (nextFace) {
+    for (const axis of ['X', 'Y', 'Z']) {
+      const upper = '+' + axis, lower = '-' + axis;
+      const captured = confirmed.indexOf(upper);
+      if (confirmed.includes(lower)) continue;
+      if (live && nextFace.startsWith('-')) {
+        if (captured >= 0 && planes[upper] < planes[lower]) {
+          [planes[upper], planes[lower]] = [planes[lower], planes[upper]];
+          confirmed[captured] = lower;
+        }
+      } else if ((captured >= 0 || live) && planes[upper] < (reference[lower] + reference[upper]) / 2) {
+        // Before the opposite value is available, place the first sample on the nearer side.
+        planes[lower] = planes[upper];
+        planes[upper] = reference[upper];
+        if (captured >= 0) confirmed[captured] = lower;
+      }
+    }
+  }
   for (const axis of ['X', 'Y', 'Z']) {
     const upper = '+' + axis, lower = '-' + axis;
     if (confirmed.includes(upper) && confirmed.includes(lower)) continue;
@@ -109,8 +139,11 @@ export function clearanceIssue(box, frame, part) {
     return `Missing ${missing.join(', ')}. Enter the values or use I-POS three times at each corner.`;
   }
   for (const axis of ['X', 'Y', 'Z']) {
-    if (box.planes['+' + axis] <= box.planes['-' + axis]) {
-      return `+${axis} must be greater than −${axis}. Teach the top rear right corner first, then the bottom front left.`;
+    if (box.planes['+' + axis] < box.planes['-' + axis]) {
+      return `The ${axis} faces are reversed in this alignment. Select Order faces to put the larger coordinate on +${axis}.`;
+    }
+    if (box.planes['+' + axis] === box.planes['-' + axis]) {
+      return `The ${axis} faces have the same coordinate. Capture farther apart along the selected alignment’s ${axis} axis or edit the two values.`;
     }
   }
   const [min, max] = partBounds(part, frame);
@@ -147,7 +180,8 @@ export function planClearance(plan, machine) {
 export function teachPlane(box, frame, tip, index) {
   const key = clearanceOrder[index];
   const position = alignedPoint(tip, frame);
-  return { ...box, planes: { ...box.planes, [key]: position[key[1].toLowerCase()] } };
+  const taught = { ...box, planes: { ...box.planes, [key]: position[key[1].toLowerCase()] } };
+  return index >= 3 ? orderClearanceFaces(taught) : taught;
 }
 
 export function testClearancePlane(machine, box, frame, key) {

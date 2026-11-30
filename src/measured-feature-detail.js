@@ -1,4 +1,4 @@
-import { alignedPoint, frameBasis, planFrame } from './alignment.js';
+import { alignedPoint, frameBasis, workspaceFrame } from './alignment.js';
 import { formatInches, millimetersPerInch } from './calibration.js';
 import { vector } from './datum-features.js';
 import { angleReadout, featureStatistics, featureTypes, planarAxes, planeRectangle } from './feature-fit.js';
@@ -117,7 +117,7 @@ export function setupMeasuredFeature(machine,onEdit) {
 
   function fill(selected,nominal,tolerances) {
     reference=selected;
-    frame=selected==='base'?planFrame(plan,machine.part):null;
+    frame=selected==='base'?workspaceFrame(plan,machine.part):null;
     const zero=selected==='base'?plan.alignment.zero:true;
     rows=properties(fit,frame,zero);
     $('axis').textContent=fit?`Space axis ${angleReadout(vector(alignedPoint(fit.axis,frame,false))).axis}`:'Geometry pending';
@@ -147,7 +147,7 @@ export function setupMeasuredFeature(machine,onEdit) {
   function reset() {
     $('name').value=featureName(plan,record);
     $('comment').value=record.comment??'';
-    const base=Boolean(planFrame(plan,machine.part));
+    const base=Boolean(workspaceFrame(plan,machine.part));
     $('reference').options[1].disabled=!base;
     const selected=record.reference==='base'&&base||!record.reference&&base?'base':'machine';
     $('reference').value=selected;

@@ -5,7 +5,7 @@ import { icon } from './icons.js';
 import { defaultPlan, heightTolerance, inspectionBlocker, inspectionResults, runInspection } from './inspection.js';
 import { createInspectionView } from './inspection-view.js';
 import { formatInches, millimetersPerInch } from './calibration.js';
-import { alignedPoint, frameBasis, planFrame } from './alignment.js';
+import { alignedPoint, frameBasis, planFrame, workspaceFrame } from './alignment.js';
 import { planClearance } from './clearance-box.js';
 import { clearanceLayout, setupClearance } from './clearance-setup.js';
 import { measuredFeatureLayout, setupMeasuredFeature } from './measured-feature-detail.js';
@@ -221,13 +221,13 @@ export function setupWorkstation(machine, close, releaseInputs, paint, openFromM
   const settingsReadout = Object.fromEntries(['drives', 'mode', 'fixture', 'speed'].map(id => [id, settings.querySelector(`#inspection-${id}`)]));
   const planInput = query('#inspection-name');
   const baseAlignment = setupBaseAlignment(machine, (alignment, feedback, datums) => {
-    const previous = frameKey(planFrame(plan, machine.part));
+    const previous = frameKey(workspaceFrame(plan, machine.part));
     const active = plan.measuredFeatures?.at(-1);
     if (active && Object.values(alignment).includes(active.id)) finishMeasuredFeature(plan);
     plan.alignment = alignment;
     if (datums.length) plan.datums = datums;
     else delete plan.datums;
-    if (plan.clearanceBox?.alignment === 'base' && previous !== frameKey(planFrame(plan, machine.part))) {
+    if (plan.clearanceBox?.alignment === 'base' && previous !== frameKey(workspaceFrame(plan, machine.part))) {
       plan.clearanceBox = null;
       clearance.reset(plan);
       feedback += ' Set the clearance box for the new alignment.';
@@ -359,7 +359,7 @@ export function setupWorkstation(machine, close, releaseInputs, paint, openFromM
 
   function syncCapturedPoints() {
     const points = plan.surfacePoints;
-    const frame = points?.length ? planFrame(plan, machine.part) : null;
+    const frame = points?.length ? workspaceFrame(plan, machine.part) : null;
     const frameId = frameKey(frame) + plan.alignment.zero;
     if (points === pointsRendered && frameId === pointsFrame) return;
     pointsRendered = points;
@@ -422,13 +422,16 @@ export function setupWorkstation(machine, close, releaseInputs, paint, openFromM
     query('#inspection-no-features').hidden = Boolean(features);
     query('#inspection-no-checks').hidden = Boolean(checks);
     const aligned = Boolean(planFrame(plan, machine.part));
-    text(query('#inspection-align-state'), aligned ? plan.alignment.name || plan.name.trim() || 'Base alignment' : 'Unset');
+    const { preset, measured, spatial, x, y, z, name } = plan.alignment;
+    const configured = aligned || preset || measured || (spatial && x && y && z);
+    const alignmentName = name || plan.name.trim() || 'Base alignment';
+    text(query('#inspection-align-state'), aligned ? alignmentName : configured ? alignmentName + ' · Saved' : 'Unset');
     text(query('#inspection-strategy-state'), [
       plan.features.point ? 'Top point · 1 touch' : '',
       plan.features.plane ? 'Top plane · 4 touches' : '',
       plan.measuredFeatures?.length ? `${plan.measuredFeatures.length} measured features · discrete probing` : '',
     ].filter(Boolean).join(' • ') || 'Add a feature to see its probing strategy.');
-    lamp(planLamps.alignment, aligned ? 'ready' : 'fault');
+    lamp(planLamps.alignment, aligned ? 'ready' : configured ? 'motion' : 'fault');
     lamp(planLamps.temperature, 'motion');
     const validClearance = !planClearance(plan, machine).issue;
     text(query('#inspection-clearance-state'), validClearance ? (plan.clearanceBox ? 'In use · Six faces set' : 'Legacy top clearance') : 'Unset');
@@ -470,7 +473,7 @@ export function setupWorkstation(machine, close, releaseInputs, paint, openFromM
 
   function setCamera(name) {
     view?.setView(name);
-    text(viewName, `${cameraNames[name]} · ${planFrame(plan, machine.part) ? 'Base Alignment' : 'Machine frame'}`);
+    text(viewName, `${cameraNames[name]} · ${workspaceFrame(plan, machine.part) ? 'Base Alignment' : 'Machine frame'}`);
     for (const id of Object.keys(cameraNames)) query(`[data-inspection-action="${id}"]`).setAttribute('aria-pressed', String(id === name));
   }
 
@@ -645,7 +648,7 @@ export function setupWorkstation(machine, close, releaseInputs, paint, openFromM
       if (plan.measuredFeatures !== featuresRendered) syncPlan();
       else syncCapturedPoints();
       const cameraText = viewName.textContent.split(' · ')[0];
-      text(viewName, `${cameraText} · ${planFrame(plan, machine.part) ? 'Base Alignment' : 'Machine frame'}`);
+      text(viewName, `${cameraText} · ${workspaceFrame(plan, machine.part) ? 'Base Alignment' : 'Machine frame'}`);
       for (const button of measuredRows.querySelectorAll('button')) {
         const active = String(selected === button.dataset.measuredFeature);
         if (button.getAttribute('aria-current') !== active) button.setAttribute('aria-current', active);

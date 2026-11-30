@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { alignedPoint, datumAlignment, defaultAlignment, machinePoint, planFrame, savedAlignment } from '../src/alignment.js';
-import { boxCorners, cadClearanceBox, clearanceIssue, clearanceOrder, planClearance, previewClearanceBox, savedBox, teachPlane, testClearancePlane } from '../src/clearance-box.js';
+import { alignedPoint, datumAlignment, defaultAlignment, machinePoint, planFrame, savedAlignment, workspaceFrame } from '../src/alignment.js';
+import { boxCorners, cadClearanceBox, clearanceIssue, clearanceOrder, orderClearanceFaces, planClearance, previewClearanceBox, savedBox, teachPlane, testClearancePlane } from '../src/clearance-box.js';
 import { fitDatum } from '../src/datum-features.js';
 import { defaultPlan, inspectionBlocker, runInspection, savedPlan } from '../src/inspection.js';
 import { Machine } from '../src/machine.js';
@@ -141,4 +141,51 @@ test('I-POS previews follow the active corner while captured faces stay fixed in
   const result = previewClearanceBox(complete, origin, part, 10);
   assert.deepEqual(result.confirmed, clearanceOrder);
   assert.deepEqual(result.corners, boxCorners(savedBox(complete), origin));
+});
+
+test('opposite machine corners assign clearance faces by axis value in a reversed base alignment', () => {
+  const part = scenePart();
+  const frame = { ...origin, heading: Math.PI, vertical: 1 };
+  const first = { x: 550, y: 735, z: 110 };
+  const second = { x: 365, y: 577, z: 0 };
+  const blank = { alignment: 'base', planes: {} };
+  const partial = clearanceOrder.slice(0, 3).reduce((box, _, i) => teachPlane(box, frame, first, i), blank);
+  const preview = previewClearanceBox(partial, frame, part, 10, second, '-Z');
+  assert.deepEqual(preview.confirmed, ['+Z', '-Y', '-X']);
+  const finished = clearanceOrder.slice(3).reduce((box, _, i) => teachPlane(box, frame, second, i + 3), partial);
+  for (const axis of ['X', 'Y']) {
+    assert.ok(finished.planes['-' + axis] < 0);
+    assert.ok(finished.planes['+' + axis] > 0);
+  }
+  verifyPoint(preview.corners[7], { x: second.x, y: second.y, z: first.z });
+  assert.equal(clearanceIssue(finished, frame, part), '');
+  assert.deepEqual(boxCorners(savedBox(finished), frame), preview.corners);
+});
+
+test('ordering manually entered clearance faces swaps only reversed pairs and preserves the box', () => {
+  const box = { alignment: 'base', planes: { '+X': -5.324054, '-X': 1.062528, '+Y': -4.912532, '-Y': 2.107811,
+    '+Z': 5.174009, '-Z': -.610863 } };
+  assert.equal(savedBox(box), null);
+  const fixed = orderClearanceFaces(box);
+  assert.deepEqual(fixed.planes, { '+X': 1.062528, '-X': -5.324054, '+Y': 2.107811, '-Y': -4.912532,
+    '+Z': 5.174009, '-Z': -.610863 });
+  assert.equal(box.planes['+X'], -5.324054);
+});
+
+test('a saved alignment is available for inspection before placement and remains blocked for motion', () => {
+  const part = scenePart();
+  const deck = { id: 'datum:deck', name: 'Deck', type: 'plane', fixture: featureFixture, origin, axis: coordinates(0,0,1) };
+  const point = { id: 'datum:zero', name: 'Origin', type: 'point', fixture: featureFixture, origin };
+  const plan = defaultPlan();
+  plan.datums = [deck, point];
+  plan.alignment = { ...plan.alignment, name: 'Saved frame', spatial: deck.id, x: point.id, y: point.id, z: deck.id };
+  const nominal = planFrame(plan, part);
+  const restored = savedPlan(plan);
+  assert.deepEqual(workspaceFrame(restored, null), nominal);
+  assert.equal(planFrame(restored, null), null);
+  assert.match(inspectionBlocker(new Machine(), restored), /Place a part/);
+  restored.alignment.manual = true;
+  restored.alignment.measured = nominal;
+  assert.deepEqual(workspaceFrame(restored, null), nominal);
+  assert.equal(planFrame(restored, null), null);
 });

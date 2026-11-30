@@ -1,5 +1,5 @@
 import { Vector3 } from 'three';
-import { alignedPoint, frameBasis, planFrame } from './alignment.js';
+import { alignedPoint, frameBasis, workspaceFrame } from './alignment.js';
 import { formatMeasurement, millimetersPerInch } from './calibration.js';
 import { circleFit, fitDatum, sameFixture, vector } from './datum-features.js';
 import { angleReadout, featureTypes, planarAxes } from './feature-fit.js';
@@ -409,7 +409,7 @@ function evaluateWithReferences(plan, part, entry, features, visiting, resolved)
         operation === 'absolute' ? Math.abs(values[0]) : operation === 'sum' ? values[0] + values[1] : values[0] - values[1];
     }
   } else {
-    const frame = entry.alignment === 'base' ? planFrame(plan, part) : null;
+    const frame = entry.alignment === 'base' ? workspaceFrame(plan, part) : null;
     if (entry.alignment === 'base' && !frame) return display('Set Base Alignment or choose Machine frame.');
     const zero = !frame || plan.alignment.zero;
     if (spec.pattern) {

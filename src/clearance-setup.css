@@ -51,3 +51,4 @@
 
 #cp-capture-error { color: #8f2747; font-weight: 650; }
 #cp-status[data-invalid] { color: #8f2747; font-weight: 650; }
+#cp-order { justify-self: start; }

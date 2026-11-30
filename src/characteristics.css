@@ -87,6 +87,22 @@ body:has(.characteristic-menu:not([hidden])) .workstation-content {
 .characteristic-field { display: grid; gap: 3px; min-width: 0; font-size: 11px; font-weight: 700; }
 .characteristic-fields-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
 .characteristic-fields-grid .characteristic-field:only-child { grid-column: 1 / -1; }
+.characteristic-fields-grid { align-items: start; }
+.characteristic-geometry-picker { display: grid; gap: 4px; min-width: 0; }
+.characteristic-geometry-picker:only-child { grid-column: 1 / -1; }
+.characteristic-geometry-thumbnail {
+  display: grid;
+  place-items: center;
+  width: 56px;
+  aspect-ratio: 1;
+  overflow: hidden;
+  border: 1px solid #bfd4e4;
+  border-radius: 5px;
+  background: #edf5fb;
+  color: #206b9a;
+  font-size: 31px;
+}
+.characteristic-geometry-thumbnail canvas { display: block; width: 100%; height: 100%; }
 .characteristic-specifications { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px; }
 .characteristic-specifications .characteristic-field:only-child { grid-column: span 2; }
 .characteristic-body :is(input:not([type=checkbox]), select, textarea) {
@@ -110,6 +126,7 @@ body:has(.characteristic-menu:not([hidden])) .workstation-content {
 #characteristic-error { color: #8f2747; font-size: 11px; }
 .characteristic-choices > div { display: grid; gap: 3px; max-height: 92px; overflow: auto; font-size: 12px; }
 .characteristic-choices label { display: flex; align-items: center; gap: 4px; }
+.characteristic-choices .characteristic-geometry-thumbnail { width: 34px; margin-inline-start: auto; flex: none; font-size: 22px; }
 .characteristic-actual {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);

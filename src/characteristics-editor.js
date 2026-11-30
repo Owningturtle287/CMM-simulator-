@@ -1,8 +1,9 @@
 import { characteristicSpecs, classicGroups, sizeGroups } from './characteristic-catalog.js';
 import { allowedCharacteristicFeature, characteristicFeatures, evaluateCharacteristic, previewCharacteristic } from './characteristics.js';
-import { planFrame } from './alignment.js';
+import { workspaceFrame } from './alignment.js';
 import { formatMeasurement } from './calibration.js';
 import { icon } from './icons.js';
+import { paintFeatureThumbnail } from './feature-thumbnail.js';
 
 const menus = [['size', 'Size', 'range'], ['classic', 'Form and Location', 'toleranceFrame']];
 const signedAxes = { auto: 'Automatic', x: 'X', y: 'Y', z: 'Z' };
@@ -57,7 +58,10 @@ export function characteristicLayout() {
 const number = (key, label) => `<label class="characteristic-field">${label}<input type="number" name="${key}" step="any" inputmode="decimal" aria-label="${label}"></label>`;
 const select = (key, label, options) => `<label class="characteristic-field">${label}<select name="${key}" aria-label="${label}">${Object.entries(options).map(([key, text]) => `<option value="${key}">${text}</option>`).join('')}</select></label>`;
 const records = (key, title) => `<fieldset class="characteristic-choices" data-choices="${key}"><legend>${title}</legend><div></div></fieldset>`;
-const selection = (key, title) => select(key, title, {});
+const selection = (key, title) => `<div class="characteristic-geometry-picker">
+  ${select(key, title, {})}
+  <div class="characteristic-geometry-thumbnail" data-feature-preview="${key}" role="img" hidden></div>
+</div>`;
 const group = (title, body) => `<fieldset><legend>${title}</legend><div class="characteristic-fields-grid">${body}</div></fieldset>`;
 
 function extraFields(spec) {
@@ -117,7 +121,7 @@ function emptyEntry(plan, machine, type) {
   let suffix = 1;
   while (checks.some(entry => entry.name === spec.name + ' ' + suffix)) suffix++;
   return { id: 'check:' + crypto.randomUUID(), type, name: spec.name + ' ' + suffix,
-    alignment: planFrame(plan, machine.part) ? 'base' : 'machine', axis: 'auto', start: 0, sweep: 360, sectorAngle: 120, overlap: 50,
+    alignment: workspaceFrame(plan, machine.part) ? 'base' : 'machine', axis: 'auto', start: 0, sweep: 360, sectorAngle: 120, overlap: 50,
     unit: 'in', operation: 'manual',
   };
 }
@@ -169,7 +173,8 @@ export function setupCharacteristics(machine, workstation, planForEditor, change
   function choices(key, values, selected) {
     const target = form.querySelector(`[data-choices="${key}"] > div`);
     if (!target) return;
-    for (const { id, name } of values) {
+    for (const value of values) {
+      const { id, name } = value;
       const box = document.createElement('input');
       box.type = 'checkbox';
       box.value = id;
@@ -177,6 +182,15 @@ export function setupCharacteristics(machine, workstation, planForEditor, change
       box.checked = selected?.includes(id) ?? false;
       const label = document.createElement('label');
       label.append(box, name);
+      if (key === 'members') {
+        const preview = document.createElement('span');
+        preview.className = 'characteristic-geometry-thumbnail';
+        preview.setAttribute('role', 'img');
+        const updatePreview = () => paintFeatureThumbnail(preview, box.checked ? value : null);
+        box.addEventListener('change', updatePreview);
+        updatePreview();
+        label.append(preview);
+      }
       target.append(label);
     }
     if (!values.length) target.textContent = key === 'inputs' ? 'Create a source characteristic first.' : 'Measure compatible features first.';
@@ -190,6 +204,10 @@ export function setupCharacteristics(machine, workstation, planForEditor, change
       for (const value of matches) select.add(new Option(value.name, value.id));
       if (entry[key] && !matches.some(value => value.id === entry[key])) select.add(new Option('Referenced geometry unavailable', entry[key]));
       select.value = entry[key] ?? '';
+      const preview = form.querySelector(`[data-feature-preview="${key}"]`);
+      const updatePreview = () => paintFeatureThumbnail(preview, features.get(select.value));
+      select.addEventListener('change', updatePreview);
+      updatePreview();
     }
   }
 
@@ -213,7 +231,7 @@ export function setupCharacteristics(machine, workstation, planForEditor, change
     for (const control of form.elements) {
       if (control.name && Object.hasOwn(entry, control.name) && control.type !== 'checkbox') control.value = entry[control.name];
     }
-    if (input('alignment') && !planFrame(plan, machine.part) && entry.alignment !== 'base') input('alignment').options[0].disabled = true;
+    if (input('alignment') && !workspaceFrame(plan, machine.part) && entry.alignment !== 'base') input('alignment').options[0].disabled = true;
     populateGeometry(options);
     if (spec.pattern) choices('members', [...features.values()].filter(feature => allowedCharacteristicFeature(feature, spec.first)), entry.members);
     if (spec.results || spec.resultInput) choices('inputs', (plan.characteristics ?? []).filter(check => check.id !== entry.id), entry.inputs);
