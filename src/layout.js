@@ -152,10 +152,10 @@ export function layout() {
           </div>
         </div>
         ${clearanceTeachLayout()}
-        <div class="mobile-readout" role="group" aria-label="Machine coordinates in inches">
+        <div class="mobile-readout" role="group" aria-label="CMM coordinates in inches">
           ${axes.map(a => `<span class="${a}"><b>${a.toUpperCase()}</b> <code id="mobile-${a}"></code></span>`).join('')}
         </div>
-        <div class="stage-status"><span class="status-diode" id="machine-diode"></span><span id="message" aria-live="polite"></span><span class="stage-frame">MACHINE FRAME</span></div>
+        <div class="stage-status"><span class="status-diode" id="machine-diode"></span><span id="message" aria-live="polite"></span><span class="stage-frame">CMM COORDINATES</span></div>
       </section>
       <aside class="sidebar" aria-label="Machine information">
         <section class="card readout">
@@ -230,7 +230,7 @@ export function layout() {
       <dt>Inspect the machine</dt><dd>Scroll over a spot or pinch around it to zoom. Double-click or double-tap a part to center it. Drag to orbit, or drag with the right mouse button or two fingers to pan.</dd>
       <dt>Part workshop</dt><dd>Tap the bench to the left of the PC or use the cube button. Save parts, then use Place to put them on the granite.</dd>
       <dt>Inspection workstation</dt><dd>Tap the monitor beside the machine or select PC in the 3D view. Open a saved program or create one for the part on the granite.</dd>
-      <dt>Machine coordinates</dt><dd>From the front, +X is right, +Y is away and +Z is up. Zero is at the front-left of the measuring area at granite height. The rear rack uses service travel beyond Y ${formatInches(travel.y)} in.</dd>
+      <dt>Machine coordinates</dt><dd>Zero is at the top-left corner at full rear travel. From the front, X increases to the right, Y becomes more negative toward the front, and Z becomes more negative downward.</dd>
       <dt>Change a stylus</dt><dd>With drives on and AUTO selected, open Quick Actions and choose Change stylus system. Each adapter slides into its socket from the front. The magnetic receiver releases the old plate and slides the selected plate out. Each system has a single downward tip.</dd>
       <dt>Calibrate the master probe</dt><dd>Select Calibrate master probe in Quick Actions. Set the sphere direction and pressure limit, then confirm to mount the MasterProbe and measure the sphere. Use the Probe view to follow the tip.</dd>
       <dt>Power and reference</dt><dd>Press the red mushroom to stop. Press it again to simulate twisting it loose, then press M to enable drives. For reference travel, press Shift, Return, then F12.</dd>

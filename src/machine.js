@@ -14,6 +14,8 @@ const maxDeflection = 2; // mm, VAST XT gold travel.
 export const frame = { originX: 450, originY: 840, ramLead: 132 };
 export const rack = { y: 1460, approach: 1315, plate: 386, safe: 550, halfWidth: 454, latchGap: 1.4, separation: 28 };
 export const axisTravel = { ...travel, y: rack.y };
+export const cmmOrigin = Object.freeze({ x: 0, y: axisTravel.y, z: travel.z });
+export const cmmCoordinates = ({ x, y, z }) => ({ x, y: y - cmmOrigin.y, z: z - cmmOrigin.z });
 export const vastXT = { width: 91, depth: 91, height: 100, plateDiameter: 70 };
 export const stylusLength = 92;
 export const rackSeat = rack.plate - stylusLength;
@@ -41,7 +43,6 @@ export const ports = [
 export const stylusLabel = stylus => `${stylus.name} · Ø${stylus.diameter} mm`;
 
 export const startingPosition = { x: 450, y: 655, z: 530 };
-const referencePosition = { x: 0, y: 0, z: 800 };
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
 const dot = (a, b) => a.x * b.x + a.y * b.y + a.z * b.z;
 const difference = (a, b) => ({ x: a.x - b.x, y: a.y - b.y, z: a.z - b.z });
@@ -422,8 +423,8 @@ export class Machine {
     const steps = this.clearanceSteps();
     steps.push(
       { goal: { z: travel.z }, label: 'Referencing Z' },
-      { goal: { y: referencePosition.y }, label: 'Referencing Y' },
-      { goal: { x: referencePosition.x }, label: 'Referencing X' },
+      { goal: { y: cmmOrigin.y }, label: 'Referencing Y' },
+      { goal: { x: cmmOrigin.x }, label: 'Referencing X' },
     );
     return this.startPlan(steps, 'Reference position reached.');
   }

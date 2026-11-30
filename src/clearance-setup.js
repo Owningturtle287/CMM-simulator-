@@ -1,6 +1,6 @@
-import { alignedPoint } from './alignment.js';
+import { cmmCoordinates } from './machine.js';
 import { formatInches, millimetersPerInch } from './calibration.js';
-import { boxFrame, cadClearanceBox, clearanceIssue, clearanceOrder, orderClearanceFaces, previewClearanceBox, reversedClearanceAxes, savedBox, teachPlane, testClearancePlane } from './clearance-box.js';
+import { cadClearanceBox, clearanceIssue, clearanceOrder, orderClearanceFaces, previewClearanceBox, resolveClearanceBox, reversedClearanceAxes, savedBox, teachPlane, testClearancePlane } from './clearance-box.js';
 import { icon } from './icons.js';
 
 export function clearanceLayout() {
@@ -15,7 +15,7 @@ export function clearanceLayout() {
       </header>
       <div class="cp-content">
         <div class="cp-frame-row">
-          <label>Alignment<select id="cp-alignment" aria-label="Clearance alignment"><option value="base">Base Alignment</option><option value="machine">Machine frame</option></select></label>
+          <strong class="cp-frame">CMM coordinates</strong>
           <label>CAD offset (in)<input id="cp-margin" type="number" step="any" min="0" inputmode="decimal" value="0.400000"></label>
           <button type="button" id="cp-cad">Clearance Plane from CAD model</button>
         </div>
@@ -45,7 +45,7 @@ export function clearanceTeachLayout() {
     <p id="cp-instruction" role="status"></p>
     <p id="cp-capture-error" role="alert" hidden></p>
     <p class="cp-preview-key" id="cp-teach-key">Light blue marks estimated faces.</p>
-    <output id="cp-position" aria-label="Live coordinates in the selected alignment"></output>
+    <output id="cp-position" aria-label="Live CMM coordinates"></output>
     <div><button id="cp-review" type="button">Review</button><button id="cp-cancel-teach" type="button">Cancel</button></div>
   </aside>`;
 }
@@ -56,19 +56,18 @@ export function setupClearance(machine, apply, viewMachine, returnToWorkstation,
   const get = (id) => document.querySelector('#cp-' + id);
   const inputs = Object.fromEntries(Array.from(dialog.querySelectorAll('[data-cp-face]'), (input) => [input.dataset.cpFace, input]));
   let plan, draft, session, pendingReview;
-  const frame = () => boxFrame(plan, machine.part, draft.alignment);
-  const problem = () => clearanceIssue(draft, frame());
+  const problem = () => clearanceIssue(draft);
   const write = (node, text) => { if (node.textContent !== text) node.textContent = text; };
-  const blank = (alignment) => ({ alignment, planes: {} });
+  const blank = () => ({ alignment: 'cmm', planes: {} });
   const captureError = get('capture-error');
   const warn = (message = '') => {
     write(captureError, message);
     captureError.hidden = !message;
   };
 
-  function draftPreview(position, nextFace, activeFrame = frame()) {
+  function draftPreview(position, nextFace) {
     const margin = get('margin').valueAsNumber;
-    return previewClearanceBox(draft, activeFrame, machine.part,
+    return previewClearanceBox(draft, machine.part,
       (Number.isFinite(margin) && margin >= 0 ? margin : .4) * millimetersPerInch, position, nextFace);
   }
 
@@ -79,7 +78,6 @@ export function setupClearance(machine, apply, viewMachine, returnToWorkstation,
     previewChanged();
   }
   function refresh(note = '') {
-    get('alignment').value = draft.alignment;
     for (const [key, input] of Object.entries(inputs)) {
       input.value = Number.isFinite(draft.planes[key]) ? formatInches(draft.planes[key]) : '';
     }
@@ -97,31 +95,25 @@ export function setupClearance(machine, apply, viewMachine, returnToWorkstation,
       refreshPreview();
     });
   }
-  get('alignment').addEventListener('change', () => {
-    draft = blank(get('alignment').value);
-    refresh('Enter new values in the selected alignment.');
-  });
   get('margin').addEventListener('input', refreshPreview);
   get('order').addEventListener('click', () => {
     draft = orderClearanceFaces(draft);
     refresh();
   });
   get('cad').addEventListener('click', () => {
-    const next = cadClearanceBox(machine.part, draft.alignment, frame(), get('margin').valueAsNumber * millimetersPerInch);
-    if (!next) return write(get('status'), 'Select a valid alignment and enter a nonnegative CAD offset.');
+    const next = cadClearanceBox(machine.part, get('margin').valueAsNumber * millimetersPerInch);
+    if (!next) return write(get('status'), 'Place a workpiece and enter a nonnegative CAD offset.');
     draft = next;
     refresh('Six faces generated from the workpiece geometry.');
   });
 
   get('teach').addEventListener('click', async () => {
-    if (machine.plan || machine.stopped || !machine.drives || !machine.loaded || !machine.part || machine.qualification?.state === 'manual') {
-      return write(get('status'), 'Place a part, enable the drives, mount a stylus, and finish any active operation.');
+    if (machine.plan || machine.stopped || !machine.drives || !machine.loaded || machine.qualification?.state === 'manual') {
+      return write(get('status'), 'Enable the drives, mount a stylus, and finish any active operation.');
     }
-    const activeFrame = frame();
-    if (draft.alignment === 'base' && !activeFrame) return write(get('status'), 'Set the Base Alignment or select the Machine frame.');
     const previous = draft;
-    draft = blank(draft.alignment);
-    const teaching = { index: 0, frame: activeFrame, part: machine.part, previous };
+    draft = blank();
+    const teaching = { index: 0, part: machine.part, previous };
     session = teaching;
     warn();
     dialog.close();
@@ -175,31 +167,31 @@ export function setupClearance(machine, apply, viewMachine, returnToWorkstation,
     const corner = index < 3 ? 'Top rear right' : 'Bottom front left';
     write(get('progress'), `${index} / 6`);
     write(get('instruction'), axis
-      ? `${corner} · Press right I-POS to record ${axis} in the ${draft.alignment === 'base' ? 'Base Alignment' : 'Machine frame'}.`
+      ? `${corner} · Press right I-POS to record ${axis} in CMM coordinates.`
       : 'Six faces captured and assigned by coordinate. Review the box and press OK to save.');
     const tip = machine.tipPosition;
     if (session.index !== session.previewIndex || ['x','y','z'].some(axis => tip[axis] !== session.lastTip?.[axis])) {
       const moved = ['x','y','z'].some(axis => tip[axis] !== session.anchor[axis]);
-      machine.clearancePreview = draftPreview(moved ? tip : null, clearanceOrder[index], session.frame);
+      machine.clearancePreview = draftPreview(moved ? tip : null, clearanceOrder[index]);
       session.lastTip = tip;
       session.previewIndex = index;
     }
     get('teach-key').hidden = index === clearanceOrder.length;
-    const position = alignedPoint(tip, session.frame);
+    const position = cmmCoordinates(tip);
     write(get('position'), ['x','y','z'].map(axis => `${axis.toUpperCase()} ${formatInches(position[axis])}`).join('  '));
   }
 
   get('test').addEventListener('click', () => {
     const issue = problem();
     if (issue) return write(get('status'), issue);
-    if (!testClearancePlane(machine, draft, frame(), get('test-face').value)) return write(get('status'), machine.message);
+    if (!testClearancePlane(machine, draft, get('test-face').value)) return write(get('status'), machine.message);
     machine.plan.clearanceTest = true;
     machine.clearancePreview = draftPreview();
     dialog.close();
     viewMachine();
   });
   get('reset').addEventListener('click', () => {
-    draft = blank(draft.alignment);
+    draft = blank();
     refresh('Clearance draft reset.');
   });
   get('close').addEventListener('click', () => dialog.close());
@@ -218,14 +210,17 @@ export function setupClearance(machine, apply, viewMachine, returnToWorkstation,
 
   return {
     open(current) {
-      if (plan !== current || !draft) {
+      let note;
+      if (plan !== current || !draft || plan.clearanceBox && !Object.keys(draft.planes).length) {
         plan = current;
-        draft = plan.clearanceBox ? structuredClone(plan.clearanceBox) : blank(boxFrame(plan, machine.part, 'base') ? 'base' : 'machine');
-        if (!plan.clearanceBox && Number.isFinite(plan.clearance) && machine.part && (draft.alignment === 'machine' || frame())) {
-          draft = cadClearanceBox(machine.part, draft.alignment, frame(), plan.clearance);
+        const previous = resolveClearanceBox(plan, machine.part);
+        const fromOffset = !plan.clearanceBox && cadClearanceBox(machine.part, plan.clearance);
+        draft = structuredClone(previous || fromOffset || blank());
+        if (!previous && plan.clearanceBox) {
+          note = 'Place the original workpiece to convert the saved clearance box, or set six new CMM faces.';
         }
       }
-      refresh();
+      refresh(note);
       dialog.showModal();
       previewChanged();
     },
@@ -240,7 +235,7 @@ export function setupClearance(machine, apply, viewMachine, returnToWorkstation,
         return false;
       }
       const axis = clearanceOrder[session.index][1];
-      draft = teachPlane(draft, session.frame, machine.tipPosition, session.index++);
+      draft = teachPlane(draft, machine.tipPosition, session.index++);
       warn();
       machine.report(`Clearance ${axis} coordinate recorded.`);
       if (session.index === 3) session.anchor = machine.tipPosition;

@@ -3,6 +3,7 @@ import { formatInches, millimetersPerInch } from './calibration.js';
 import { vector } from './datum-features.js';
 import { angleReadout, featureStatistics, featureTypes, planarAxes, planeRectangle } from './feature-fit.js';
 import { icon } from './icons.js';
+import { cmmOrigin } from './machine.js';
 import { editMeasuredFeature, featureName, fitFeature } from './measured-features.js';
 
 const dims = ['x','y','z'];
@@ -53,7 +54,7 @@ export function measuredFeatureLayout() {
       <div class="mf-body">
         <div class="mf-identity">
           <label class="mf-name">Feature name<input id="mf-name" maxlength="64" required></label>
-          <label>Alignment<select id="mf-reference" aria-label="Feature alignment"><option value="machine">Machine frame</option><option value="base">Base Alignment</option></select></label>
+          <label>Alignment<select id="mf-reference" aria-label="Feature alignment"><option value="machine">CMM coordinates</option><option value="base">Base Alignment</option></select></label>
           <label>Clearance group<select id="mf-clearance" aria-label="Feature clearance group"><option value="">Automatic</option>${['+X','-X','+Y','-Y','+Z','-Z'].map(key=>`<option>${key}</option>`).join('')}</select></label>
         </div>
         <nav class="mf-tabs" aria-label="Feature detail views">
@@ -117,7 +118,7 @@ export function setupMeasuredFeature(machine,onEdit) {
 
   function fill(selected,nominal,tolerances) {
     reference=selected;
-    frame=selected==='base'?workspaceFrame(plan,machine.part):null;
+    frame=selected==='base'?workspaceFrame(plan,machine.part):cmmOrigin;
     const zero=selected==='base'?plan.alignment.zero:true;
     rows=properties(fit,frame,zero);
     $('axis').textContent=fit?`Space axis ${angleReadout(vector(alignedPoint(fit.axis,frame,false))).axis}`:'Geometry pending';

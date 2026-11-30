@@ -1,12 +1,12 @@
 import html2canvas from 'html2canvas';
 import { programFilesLayout, setupProgramFiles } from './program-files.js';
-import { axes, ports, stylusLabel } from './machine.js';
+import { axes, cmmCoordinates, cmmOrigin, ports, stylusLabel } from './machine.js';
 import { icon } from './icons.js';
 import { defaultPlan, heightTolerance, inspectionBlocker, inspectionResults, runInspection } from './inspection.js';
 import { createInspectionView } from './inspection-view.js';
 import { formatInches, millimetersPerInch } from './calibration.js';
 import { alignedPoint, frameBasis, planFrame, workspaceFrame } from './alignment.js';
-import { planClearance } from './clearance-box.js';
+import { planClearance, resolveClearanceBox } from './clearance-box.js';
 import { clearanceLayout, setupClearance } from './clearance-setup.js';
 import { measuredFeatureLayout, setupMeasuredFeature } from './measured-feature-detail.js';
 import { featureName, finishMeasuredFeature, fitFeature, observeTouch } from './measured-features.js';
@@ -165,7 +165,7 @@ export function workstationLayout() {
         <section class="inspection-viewport" aria-label="3D inspection workspace">
           <div id="inspection-model">
             <p id="inspection-view-error" hidden>3D preview unavailable. Plan tools are available.</p>
-            <div class="inspection-view-label"><b>Measured geometry</b><span id="inspection-view-name">Isometric · Machine frame</span></div>
+            <div class="inspection-view-label"><b>Measured geometry</b><span id="inspection-view-name">Isometric · CMM coordinates</span></div>
             <button type="button" class="inspection-clearance-toggle" data-inspection-action="show-clearance" aria-pressed="false">${icon('plane')}<span>Clearance</span></button>
             <div class="inspection-view-key" aria-label="Axis colors"><span>X</span><span>Y</span><span>Z</span></div>
             <div class="inspection-point-key" aria-hidden="true"><span>Feature outline</span><span>Probe touch</span></div>
@@ -173,7 +173,7 @@ export function workstationLayout() {
         </section>
       </div>
       <footer class="workstation-footer">
-        <div class="workstation-positions" aria-label="Live machine coordinates in inches">
+        <div class="workstation-positions" aria-label="Live CMM coordinates in inches">
           ${axes.map(axis => `<span><b>${axis.toUpperCase()}</b> <code data-inspection-axis="${axis}"></code></span>`).join('')}
         </div>
         <div id="inspection-message" role="status"></div>
@@ -221,6 +221,7 @@ export function setupWorkstation(machine, close, releaseInputs, paint, openFromM
   const settingsReadout = Object.fromEntries(['drives', 'mode', 'fixture', 'speed'].map(id => [id, settings.querySelector(`#inspection-${id}`)]));
   const planInput = query('#inspection-name');
   const baseAlignment = setupBaseAlignment(machine, (alignment, feedback, datums) => {
+    plan.clearanceBox = resolveClearanceBox(plan, machine.part) ?? plan.clearanceBox;
     const previous = frameKey(workspaceFrame(plan, machine.part));
     const active = plan.measuredFeatures?.at(-1);
     if (active && Object.values(alignment).includes(active.id)) finishMeasuredFeature(plan);
@@ -367,9 +368,9 @@ export function setupWorkstation(machine, close, releaseInputs, paint, openFromM
     viewKey = undefined;
     query('#inspection-surface-points').hidden = !points?.length;
     text(query('#inspection-probed-count'), String(points?.length ?? 0));
-    text(query('#inspection-probed-frame'), frame ? 'Base Alignment · inches' : 'Machine frame · inches');
+    text(query('#inspection-probed-frame'), frame ? 'Base Alignment · inches' : 'CMM coordinates · inches');
     capturedList.innerHTML = (points ?? []).map((point, index) => {
-      const locationPoint = alignedPoint(point, frame, plan.alignment.zero);
+      const locationPoint = alignedPoint(point, frame ?? cmmOrigin, !frame || plan.alignment.zero);
       const normalVector = alignedPoint(point.normal, frame, false);
       const location = axes.map((axis) => formatInches(locationPoint[axis])).join(' ');
       const normal = axes.map((axis) => (Math.abs(normalVector[axis]) < .0000005 ? 0 : normalVector[axis]).toFixed(6)).join(' ');
@@ -404,6 +405,7 @@ export function setupWorkstation(machine, close, releaseInputs, paint, openFromM
   }
 
   function syncPlan() {
+    plan.clearanceBox = resolveClearanceBox(plan, machine.part) ?? plan.clearanceBox;
     syncCapturedPoints();
     syncMeasured();
     if (!plan.features.point && !plan.features.plane) plan.checks.height = false;
@@ -473,7 +475,7 @@ export function setupWorkstation(machine, close, releaseInputs, paint, openFromM
 
   function setCamera(name) {
     view?.setView(name);
-    text(viewName, `${cameraNames[name]} · ${workspaceFrame(plan, machine.part) ? 'Base Alignment' : 'Machine frame'}`);
+    text(viewName, `${cameraNames[name]} · ${workspaceFrame(plan, machine.part) ? 'Base Alignment' : 'CMM coordinates'}`);
     for (const id of Object.keys(cameraNames)) query(`[data-inspection-action="${id}"]`).setAttribute('aria-pressed', String(id === name));
   }
 
@@ -648,13 +650,13 @@ export function setupWorkstation(machine, close, releaseInputs, paint, openFromM
       if (plan.measuredFeatures !== featuresRendered) syncPlan();
       else syncCapturedPoints();
       const cameraText = viewName.textContent.split(' · ')[0];
-      text(viewName, `${cameraText} · ${workspaceFrame(plan, machine.part) ? 'Base Alignment' : 'Machine frame'}`);
+      text(viewName, `${cameraText} · ${workspaceFrame(plan, machine.part) ? 'Base Alignment' : 'CMM coordinates'}`);
       for (const button of measuredRows.querySelectorAll('button')) {
         const active = String(selected === button.dataset.measuredFeature);
         if (button.getAttribute('aria-current') !== active) button.setAttribute('aria-current', active);
       }
       text(message, machine.plan || pane === 'cmm' ? machine.message : notice || blocker || 'Ready to run the measurement plan.');
-      const tip = machine.tipPosition;
+      const tip = cmmCoordinates(machine.tipPosition);
       for (const position of positions) text(position, formatInches(tip[position.dataset.inspectionAxis]));
       runButton.disabled = Boolean(blocker);
       runButton.hidden = running;

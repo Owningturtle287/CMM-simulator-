@@ -5,6 +5,7 @@ import { circleFit, fitDatum, sameFixture, vector } from './datum-features.js';
 import { angleReadout, featureTypes, planarAxes } from './feature-fit.js';
 import { featureName, fitFeature } from './measured-features.js';
 import { characteristicSpecs } from './characteristic-catalog.js';
+import { cmmOrigin } from './machine.js';
 
 const xyz = ['x', 'y', 'z'];
 const deg = 180 / Math.PI;
@@ -409,9 +410,9 @@ function evaluateWithReferences(plan, part, entry, features, visiting, resolved)
         operation === 'absolute' ? Math.abs(values[0]) : operation === 'sum' ? values[0] + values[1] : values[0] - values[1];
     }
   } else {
-    const frame = entry.alignment === 'base' ? workspaceFrame(plan, part) : null;
-    if (entry.alignment === 'base' && !frame) return display('Set Base Alignment or choose Machine frame.');
-    const zero = !frame || plan.alignment.zero;
+    const frame = entry.alignment === 'base' ? workspaceFrame(plan, part) : cmmOrigin;
+    if (entry.alignment === 'base' && !frame) return display('Set Base Alignment or choose CMM coordinates.');
+    const zero = entry.alignment !== 'base' || plan.alignment.zero;
     if (spec.pattern) {
       result = pitch(entry, spec, features, frame, zero);
     } else {

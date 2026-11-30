@@ -1,5 +1,5 @@
 import { icon } from './icons.js';
-import { masterStylus, ports, stylusLabel } from './machine.js';
+import { cmmCoordinates, masterStylus, ports, stylusLabel } from './machine.js';
 import { formatInches, formatMeasurement, millimetersPerInch, pressureLimits, qualificationModes, sphereOrientations, systemStyli } from './calibration.js';
 
 const modes = Object.entries(qualificationModes);
@@ -74,7 +74,7 @@ export function qualificationLayout() {
             ['temperature', 'Temp. (°C)'], ['serial', 'Serial No.'], ['date', 'Date'],
             ['r', 'R · Radius', 'Certified reference sphere radius used by the simulator'],
             ['s', 'S · Sigma', 'Standard deviation of the locating touches'],
-            ...offsets.map(([id, label]) => [id, label, 'Located sphere center in the machine frame']),
+            ...offsets.map(([id, label]) => [id, label, 'Located sphere center in CMM coordinates']),
             ['tilt', 'Tilt (°)'], ['rotate', 'Rotate (°)'],
           ])}
         </section>
@@ -347,10 +347,11 @@ export function setupQualification(machine, changeSystem, leaveWorkstation, rele
       x: formatInches(result?.x), y: formatInches(result?.y), z: formatInches(result?.z),
       type: 'VAST-XT',
     });
+    const center = located && cmmCoordinates(located);
     writeFields('sphere', {
       temperature: formatMeasurement(20), serial: '—', date: date(located?.at),
       r: formatMeasurement(sphere.radiusInches), s: formatInches(liveSphere?.sigma ?? located?.sigma),
-      x: formatInches(located?.x), y: formatInches(located?.y), z: formatInches(located?.z),
+      x: formatInches(center?.x), y: formatInches(center?.y), z: formatInches(center?.z),
       tilt: formatMeasurement(sphere.tilt), rotate: formatMeasurement(sphere.rotate),
     });
     const progress = running ? ` · ${run.samples.length}/${run.touches} touches${run.scanTotal ? ` · ${run.scans}/${run.scanTotal} scans` : ''}` : '';

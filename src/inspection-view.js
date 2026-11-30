@@ -5,6 +5,7 @@ import { boxCorners, cadClearanceBox, planClearance } from './clearance-box.js';
 import { clearanceOutline } from './clearance-outline.js';
 import { featureOutline, originTriad } from './feature-outline.js';
 import { frameBasis, workspaceFrame } from './alignment.js';
+import { cmmOrigin } from './machine.js';
 import { fitFeature } from './measured-features.js';
 import { createSoftwareView } from './software-view.js';
 
@@ -122,7 +123,7 @@ export function createInspectionView(container, selectFeature) {
     render();
   }
   function frameWorkspace(plan, frame, corners) {
-    const origin = frame ?? {x:0,y:0,z:0};
+    const origin = frame ?? cmmOrigin;
     const bounds = new THREE.Box3();
     const points = plan.surfacePoints ?? [];
     if (corners) {
@@ -148,10 +149,10 @@ export function createInspectionView(container, selectFeature) {
     latestFrame=frame;
     const points=plan.surfacePoints??[];
     let corners=previewClearance?.corners;
-    if (part && showClearance && !editingClearance) {
+    if (showClearance && !editingClearance) {
       const route=planClearance(plan,machine);
       corners=route.corners;
-      if (!corners && route.height != null) corners=boxCorners(cadClearanceBox(part,'machine',null,plan.clearance),null);
+      if (!corners && route.height != null) corners=boxCorners(cadClearanceBox(part, plan.clearance));
     }
     latestCorners=corners;
     const boundsKey = corners ? JSON.stringify(corners) : null;

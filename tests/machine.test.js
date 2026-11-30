@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { Machine, axisTravel, masterStylus, orientJog, ports, rack, rackCoverOpening, rackSeat, rackSlide, startingPosition, travel, worldPosition } from '../src/machine.js';
+import { Machine, axisTravel, cmmCoordinates, cmmOrigin, masterStylus, orientJog, ports, rack, rackCoverOpening, rackSeat, rackSlide, startingPosition, travel, worldPosition } from '../src/machine.js';
 import { Console } from '../src/console.js';
 import { referenceSphere } from '../src/calibration.js';
 import { newBody, newPart, placePart } from '../src/part-model.js';
@@ -16,6 +16,19 @@ test('machine coordinates map right, away and up from the operating position', (
   assert.deepEqual(worldPosition(travel), [0.45, 0.8, -0.36]);
   assert.deepEqual(orientJog({ x: -1, y: 0, z: 1 }, 1), { x: 0, y: 1, z: 1 });
   assert.deepEqual(orientJog({ x: 0, y: -1, z: 0 }, 1), { x: -1, y: -0, z: 0 });
+});
+
+test('machine reference is zero at the top-left corner of full rear travel', () => {
+  const machine = new Machine();
+  machine.speed = 100;
+  assert.ok(machine.startReference());
+  run(machine, () => !machine.plan);
+  assert.deepEqual(machine.position, cmmOrigin);
+  assert.deepEqual(cmmCoordinates(machine.tipPosition), { x: 0, y: 0, z: 0 });
+  machine.update(.05, { x: 1, y: -1, z: -1 });
+  const { x, y, z } = cmmCoordinates(machine.tipPosition);
+  assert.ok(x > 0 && y < 0 && z < 0);
+  assert.deepEqual(cmmCoordinates({ x: 0, y: 0, z: 0 }), { x: 0, y: -axisTravel.y, z: -travel.z });
 });
 
 test('each axis obeys the jog lock, override, inactivity and soft limits', () => {
@@ -324,7 +337,7 @@ test('console separates host keys, MAN probe clamps and travel direction locks',
   c.press('return');
   c.press('f12');
   run(m, () => !m.plan);
-  assert.deepEqual(m.position, { x: 0, y: 0, z: 800 });
+  assert.deepEqual(m.position, cmmOrigin);
 });
 
 test('manual and programmed travel use the reduced speed range', () => {

@@ -1,7 +1,7 @@
-import { probingRate } from './machine.js';
-import { formatInches } from './calibration.js';
+import { cmmOrigin, probingRate } from './machine.js';
+import { formatInches, millimetersPerInch } from './calibration.js';
 import { alignedPoint, defaultAlignment, planFrame, savedAlignment } from './alignment.js';
-import { clearanceLimits, clearanceSpan, planClearance, savedBox } from './clearance-box.js';
+import { clearanceLimits, clearanceSpan, planClearance, resolveClearanceBox, savedBox } from './clearance-box.js';
 import { savedDatums, stockTargets } from './datum-features.js';
 import { restoreMeasuredFeatures } from './measured-features.js';
 import { restoreCharacteristics } from './characteristics.js';
@@ -9,7 +9,7 @@ import { restoreCharacteristics } from './characteristics.js';
 export const heightTolerance = .05;
 
 export const defaultPlan = () => ({
-  name: 'Untitled measurement plan', alignment: defaultAlignment(), clearance: null, clearanceBox: null,
+  name: 'Untitled measurement plan', coordinateFrame: 'cmm', alignment: defaultAlignment(), clearance: null, clearanceBox: null,
   features: { point: false, plane: false }, checks: { height: false, variation: false }, characteristics: [],
 });
 
@@ -34,6 +34,22 @@ export function savedPlan(data) {
   }
   restoreMeasuredFeatures(plan,data.measuredFeatures);
   plan.characteristics = restoreCharacteristics(data.characteristics);
+  plan.clearanceBox = resolveClearanceBox(plan, null) ?? plan.clearanceBox;
+  if (data.coordinateFrame !== 'cmm') {
+    const shift = axis => cmmOrigin[axis] / millimetersPerInch;
+    for (const feature of plan.measuredFeatures ?? []) {
+      if (feature.reference === 'base') continue;
+      for (const axis of ['y', 'z']) if (Number.isFinite(feature.nominal?.[axis])) feature.nominal[axis] -= shift(axis);
+    }
+    for (const row of plan.characteristics) {
+      if (row.alignment === 'base') continue;
+      if (row.type === 'space-point' || row.type === 'position') {
+        for (const axis of ['y', 'z']) if (Number.isFinite(row[axis])) row[axis] -= shift(axis);
+      }
+      const axis = row.type === 'polar-height' ? 'z' : row.type;
+      if (['y', 'z'].includes(axis) && Number.isFinite(row.nominal)) row.nominal -= shift(axis);
+    }
+  }
   return plan;
 }
 
@@ -75,7 +91,7 @@ function inspectionTravel(targets, clearance, machine) {
     let upper = clearance.height + tipOffset;
     let lower = target.z - triggerDeflection - .2;
     if (clearance.box) {
-      const span = clearanceSpan(clearance.box, clearance.frame, target, tipOffset);
+      const span = clearanceSpan(clearance.box, target, tipOffset);
       if (!span || target.z >= span.max - 1e-6 || target.z - triggerDeflection < span.min - 1e-6) {
         return { issue: `Sample ${i + 1} needs room to approach and probe inside the clearance box.` };
       }

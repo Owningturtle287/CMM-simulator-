@@ -2,6 +2,7 @@ import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
 import { characteristicSpecs } from '../src/characteristic-catalog.js';
 import { characteristicFeatures, evaluateCharacteristic } from '../src/characteristics.js';
+import { cmmOrigin } from '../src/machine.js';
 import { defaultPlan, savedPlan } from '../src/inspection.js';
 import { observeTouch, finishMeasuredFeature } from '../src/measured-features.js';
 
@@ -76,4 +77,16 @@ test('characteristics survive plan saves and circular result links return no num
   reopened.characteristics[0] = { ...reopened.characteristics[0], operation: 'absolute', inputs: ['check:mean'] };
   assert.ok(evaluateCharacteristic(reopened, null, reopened.characteristics[2]).issue);
   assert.ok(characteristicSpecs['curve-length'].unavailable);
+});
+
+test('old CMM coordinate nominals convert on load without changing aligned values', () => {
+  const data = { name: 'Old coordinates', characteristics: [
+    { id: 'check:y', type: 'y', name: 'Machine Y', alignment: 'machine', nominal: 20, upper: .005 },
+    { id: 'check:z', type: 'z', name: 'Aligned Z', alignment: 'base', nominal: 2 },
+  ] };
+  const plan = savedPlan(data);
+  near(plan.characteristics[0].nominal, 20 - cmmOrigin.y / inch);
+  assert.equal(plan.characteristics[0].upper, .005);
+  assert.equal(plan.characteristics[1].nominal, 2);
+  assert.deepEqual(savedPlan(plan).characteristics, plan.characteristics);
 });

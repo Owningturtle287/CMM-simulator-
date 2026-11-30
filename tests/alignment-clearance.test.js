@@ -4,7 +4,7 @@ import { alignedPoint, datumAlignment, defaultAlignment, machinePoint, planFrame
 import { boxCorners, cadClearanceBox, clearanceIssue, clearanceOrder, orderClearanceFaces, planClearance, previewClearanceBox, savedBox, teachPlane, testClearancePlane } from '../src/clearance-box.js';
 import { fitDatum } from '../src/datum-features.js';
 import { defaultPlan, inspectionBlocker, runInspection, savedPlan } from '../src/inspection.js';
-import { Machine } from '../src/machine.js';
+import { Machine, axisTravel, cmmCoordinates, cmmOrigin, travel } from '../src/machine.js';
 import { newPart, placePart } from '../src/part-model.js';
 
 const near = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-7, `${actual} versus ${expected}`);
@@ -69,32 +69,35 @@ test('a circle establishes two origins and a cylinder axis can be the spatial da
   assert.equal(planFrame(loaded, placePart(newPart(), 500, 655)), null);
 });
 
-test('clearance teaching records all positive faces first and resolves both corners in the chosen alignment', () => {
-  const frame = { x: 420, y: 613, z: 42, heading: .42, vertical: 1 };
-  let box = { alignment: 'base', planes: {} };
-  const positive = { x: 90, y: 95, z: 30 }, negative = {x: -40, y: -65, z: -42};
+test('clearance teaching records both corners using signed CMM coordinates', () => {
+  let box = { alignment: 'cmm', planes: {} };
+  const positive = { x: 510, y: 708, z: 80 }, negative = { x: 380, y: 548, z: 0 };
   for (let i = 0; i < clearanceOrder.length; i++) {
     if (i === 3) assert.ok(Object.keys(box.planes).every(key => key.startsWith('+')));
-    box = teachPlane(box, frame, machinePoint(i < 3 ? positive : negative, frame), i);
+    box = teachPlane(box, i < 3 ? positive : negative, i);
   }
-  const corners = boxCorners(savedBox(box), frame);
-  verifyPoint(corners[7], machinePoint(positive, frame));
-  verifyPoint(corners[0], machinePoint(negative, frame));
-  assert.equal(savedBox({ ...box, planes: { ...box.planes, '+Z': -43 } }), null);
+  const corners = boxCorners(savedBox(box));
+  verifyPoint(corners[7], positive);
+  verifyPoint(corners[0], negative);
+  const upper = cmmCoordinates(positive);
+  near(box.planes['+X'], upper.x);
+  near(box.planes['+Y'], upper.y);
+  near(box.planes['+Z'], upper.z);
+  assert.equal(clearanceIssue(box), '');
+  assert.match(clearanceIssue({ ...box, planes: { ...box.planes, '+Z': 1 } }), /negative CMM Y and Z/);
 });
 
-test('CAD clearance supplies defaults and governs both the inspection and selected face test', () => {
+test('CAD clearance supplies CMM defaults and governs inspection and face tests', () => {
   const machine = new Machine();
   machine.speed = 100;
   assert.ok(machine.installPart(scenePart()));
   const plan = { ...defaultPlan(), alignment: { ...defaultAlignment(), preset: true }, features: { point: true, plane: false } };
   assert.match(inspectionBlocker(machine, plan), /set the six faces/);
-  const frame = planFrame(plan, machine.part);
-  const clearanceBox = cadClearanceBox(machine.part, 'base', frame, 17);
-  assert.equal(clearanceBox.planes['-Z'], 0);
-  assert.equal(clearanceBox.planes['+Z'], origin.z + 17);
-  assert.equal(clearanceIssue(clearanceBox, frame), '');
-  assert.equal(clearanceIssue({ ...clearanceBox, planes: { ...clearanceBox.planes, '+X': 5 } }, frame), '');
+  const clearanceBox = cadClearanceBox(machine.part, 17);
+  assert.equal(clearanceBox.planes['-Z'], -cmmOrigin.z);
+  assert.equal(clearanceBox.planes['+Z'], origin.z + 17 - cmmOrigin.z);
+  assert.equal(clearanceIssue(clearanceBox), '');
+  assert.equal(clearanceIssue({ ...clearanceBox, planes: { ...clearanceBox.planes, '+X': origin.x + 5 } }), '');
   const ready = savedPlan({ ...plan, clearanceBox });
   near(Math.max(...planClearance(ready, machine).corners.map(point => point.z)), origin.z + 17);
   const run = runInspection(machine, ready);
@@ -102,75 +105,52 @@ test('CAD clearance supplies defaults and governs both the inspection and select
   runMachine(machine);
   assert.equal(run.state, 'complete');
   near(machine.tipPosition.z, origin.z + 17);
-  assert.equal(testClearancePlane(machine, clearanceBox, frame, '+X'), true);
+  assert.equal(testClearancePlane(machine, clearanceBox, '+X'), true);
   runMachine(machine);
-  verifyPoint(alignedPoint(machine.tipPosition, frame), { x: clearanceBox.planes['+X'], y: 0, z: origin.z + 17 });
-  assert.equal(testClearancePlane(machine, clearanceBox, frame, '-Z'), true);
+  verifyPoint(cmmCoordinates(machine.tipPosition), { x: clearanceBox.planes['+X'], y: origin.y - cmmOrigin.y, z: origin.z + 17 - cmmOrigin.z });
+  assert.equal(testClearancePlane(machine, clearanceBox, '-Z'), true);
   runMachine(machine);
-  verifyPoint(alignedPoint(machine.tipPosition, frame), { x: clearanceBox.planes['+X'], y: 0, z: 0 });
+  near(cmmCoordinates(machine.tipPosition).z, -cmmOrigin.z);
 });
 
-test('a clearance draft previews from part bounds and preserves typed faces until it is complete', () => {
+test('a clearance draft previews from part bounds and preserves typed CMM faces until complete', () => {
   const part = scenePart();
-  const box = { alignment: 'machine', planes: {} };
-  const emptyMachine = previewClearanceBox(box, null, null, 10);
-  verifyPoint(emptyMachine.corners[7], { x: 900, y: 1200, z: 800 });
-  const initial = previewClearanceBox(box, null, part, 10);
-  assert.deepEqual(initial.corners, boxCorners(cadClearanceBox(part, 'machine', null, 10), null));
+  const box = { alignment: 'cmm', planes: {} };
+  const emptyMachine = previewClearanceBox(box, null, 10);
+  verifyPoint(emptyMachine.corners[7], { x: travel.x, y: axisTravel.y, z: travel.z });
+  const initial = previewClearanceBox(box, part, 10);
+  assert.deepEqual(initial.corners, boxCorners(cadClearanceBox(part, 10)));
   assert.deepEqual(initial.confirmed, []);
-  box.planes['+Z'] = 80;
-  const edited = previewClearanceBox(box, null, part, 10);
+  box.planes['+Z'] = 80 - cmmOrigin.z;
+  const edited = previewClearanceBox(box, part, 10);
   near(edited.corners[7].z, 80);
   near(edited.corners[7].x, initial.corners[7].x);
   assert.deepEqual(edited.confirmed, ['+Z']);
   assert.equal(savedBox(box), null);
 });
 
-test('I-POS previews follow the active corner while captured faces stay fixed in the base frame', () => {
+test('I-POS previews track the opposite corner and preserve taught CMM faces', () => {
   const part = scenePart();
-  const blank = { alignment: 'base', planes: {} };
-  const upper = { x: 72, y: 65, z: 30 };
-  const lower = { x: -63, y: -59, z: -38 };
-  const captured = clearanceOrder.slice(0, 3).reduce((box, face, index) =>
-    teachPlane(box, origin, machinePoint(upper, origin), index), blank);
-  const moving = previewClearanceBox(captured, origin, part, 10, machinePoint(lower, origin), '-Z');
+  const blank = { alignment: 'cmm', planes: {} };
+  const upper = { x: 522, y: 720, z: 68 };
+  const lower = { x: 387, y: 596, z: 0 };
+  const captured = clearanceOrder.slice(0, 3).reduce((box, _, index) => teachPlane(box, upper, index), blank);
+  const moving = previewClearanceBox(captured, part, 10, lower, '-Z');
   assert.deepEqual(moving.confirmed, ['+Z', '+Y', '+X']);
-  verifyPoint(alignedPoint(moving.corners[0], origin), lower);
-  verifyPoint(alignedPoint(moving.corners[7], origin), upper);
-  const complete = clearanceOrder.slice(3).reduce((box, face, index) =>
-    teachPlane(box, origin, machinePoint(lower, origin), index + 3), captured);
-  const result = previewClearanceBox(complete, origin, part, 10);
+  verifyPoint(moving.corners[0], lower);
+  verifyPoint(moving.corners[7], upper);
+  const complete = clearanceOrder.slice(3).reduce((box, _, index) => teachPlane(box, lower, index + 3), captured);
+  const result = previewClearanceBox(complete, part, 10);
   assert.deepEqual(result.confirmed, clearanceOrder);
-  assert.deepEqual(result.corners, boxCorners(savedBox(complete), origin));
+  assert.deepEqual(result.corners, boxCorners(savedBox(complete)));
 });
 
-test('opposite machine corners assign clearance faces by axis value in a reversed base alignment', () => {
-  const part = scenePart();
-  const frame = { ...origin, heading: Math.PI, vertical: 1 };
-  const first = { x: 550, y: 735, z: 110 };
-  const second = { x: 365, y: 577, z: 0 };
-  const blank = { alignment: 'base', planes: {} };
-  const partial = clearanceOrder.slice(0, 3).reduce((box, _, i) => teachPlane(box, frame, first, i), blank);
-  const preview = previewClearanceBox(partial, frame, part, 10, second, '-Z');
-  assert.deepEqual(preview.confirmed, ['+Z', '-Y', '-X']);
-  const finished = clearanceOrder.slice(3).reduce((box, _, i) => teachPlane(box, frame, second, i + 3), partial);
-  for (const axis of ['X', 'Y']) {
-    assert.ok(finished.planes['-' + axis] < 0);
-    assert.ok(finished.planes['+' + axis] > 0);
-  }
-  verifyPoint(preview.corners[7], { x: second.x, y: second.y, z: first.z });
-  assert.equal(clearanceIssue(finished, frame), '');
-  assert.deepEqual(boxCorners(savedBox(finished), frame), preview.corners);
-});
-
-test('ordering manually entered clearance faces swaps only reversed pairs and preserves the box', () => {
-  const box = { alignment: 'base', planes: { '+X': -5.324054, '-X': 1.062528, '+Y': -4.912532, '-Y': 2.107811,
-    '+Z': 5.174009, '-Z': -.610863 } };
+test('ordering manually entered faces swaps only reversed CMM bounds', () => {
+  const box = { alignment: 'cmm', planes: { '+X': 1, '-X': 5, '+Y': -4, '-Y': -2, '+Z': -.6, '-Z': -5.2 } };
   assert.equal(savedBox(box), null);
   const fixed = orderClearanceFaces(box);
-  assert.deepEqual(fixed.planes, { '+X': 1.062528, '-X': -5.324054, '+Y': 2.107811, '-Y': -4.912532,
-    '+Z': 5.174009, '-Z': -.610863 });
-  assert.equal(box.planes['+X'], -5.324054);
+  assert.deepEqual(fixed.planes, { '+X': 5, '-X': 1, '+Y': -2, '-Y': -4, '+Z': -.6, '-Z': -5.2 });
+  assert.equal(box.planes['+X'], 1);
 });
 
 test('a saved alignment is available for inspection before placement and remains blocked for motion', () => {
@@ -196,7 +176,8 @@ test('clearance Z limits can cut through the workpiece without blocking a valid 
   assert.ok(machine.installPart(scenePart()));
   machine.speed = 100;
   machine.position = { x: 450, y: 655, z: 40 };
-  const clearanceBox = { alignment: 'machine', planes: { '-X': 440, '+X': 460, '-Y': 645, '+Y': 665, '-Z': 37, '+Z': 40 } };
+  const clearanceBox = { alignment: 'cmm', planes: { '-X': 440, '+X': 460,
+    '-Y': 645 - cmmOrigin.y, '+Y': 665 - cmmOrigin.y, '-Z': 37 - cmmOrigin.z, '+Z': 40 - cmmOrigin.z } };
   const plan = savedPlan({ ...defaultPlan(), alignment: { ...defaultAlignment(), preset: true },
     features: { point: true }, clearanceBox });
   const run = runInspection(machine, plan);
@@ -208,13 +189,13 @@ test('clearance Z limits can cut through the workpiece without blocking a valid 
   assert.equal(run.state, 'complete');
   assert.equal(run.samples.length, 1);
   assert.equal(machine.position.z, 40);
-  plan.clearanceBox.planes['-Z'] = 40.5;
-  plan.clearanceBox.planes['+Z'] = 41;
-  assert.equal(clearanceIssue(plan.clearanceBox, null), '');
+  plan.clearanceBox.planes['-Z'] = 40.5 - cmmOrigin.z;
+  plan.clearanceBox.planes['+Z'] = 41 - cmmOrigin.z;
+  assert.equal(clearanceIssue(plan.clearanceBox), '');
   assert.match(inspectionBlocker(machine, plan), /Sample 1 needs room/);
 });
 
-test('travel along a tilted clearance box uses local faces throughout the inspection', () => {
+test('a legacy tilted Base Alignment box converts once and automatic moves use its CMM limits', () => {
   const machine = new Machine();
   assert.ok(machine.installPart(scenePart()));
   machine.speed = 100;
@@ -225,15 +206,34 @@ test('travel along a tilted clearance box uses local faces throughout the inspec
   const planes = { '-X': -80, '+X': 80, '-Y': -80, '+Y': 80, '-Z': 19, '+Z': 65 };
   const plan = savedPlan({ ...defaultPlan(), alignment: { ...defaultAlignment(), manual: true, measured: frame },
     features: { point: true, plane: true }, clearanceBox: { alignment: 'base', planes } });
+  assert.equal(plan.clearanceBox.alignment, 'cmm');
+  const limits = plan.clearanceBox.planes;
+  function inside(point) {
+    for (const [axis, value] of Object.entries(cmmCoordinates(point))) {
+      const name = axis.toUpperCase();
+      assert.ok(value >= limits['-' + name] - 1e-7 && value <= limits['+' + name] + 1e-7);
+    }
+  }
+  for (const x of [-80, 80]) for (const y of [-80, 80]) for (const z of [19, 65]) inside(machinePoint({ x, y, z }, frame));
+  const corners = planClearance(plan, machine).corners;
+  plan.alignment = { ...defaultAlignment(), manual: true, measured: { ...origin, heading: Math.PI, vertical: 1 } };
+  assert.deepEqual(planClearance(plan, machine).corners, corners);
   const run = runInspection(machine, plan);
   assert.ok(run, machine.message);
   for (let i = 0; i < 1200 && machine.plan; i++) {
     machine.update(.05, {});
-    const local = alignedPoint(machine.tipPosition, frame);
-    for (const [axis, value] of Object.entries(local)) {
-      assert.ok(value >= planes['-' + axis.toUpperCase()] - 1e-7 && value <= planes['+' + axis.toUpperCase()] + 1e-7);
-    }
+    inside(machine.tipPosition);
   }
   assert.equal(run.state, 'complete', machine.message);
   assert.equal(run.samples.length, 5);
+});
+
+test('legacy machine faces keep their physical limits after moving the origin', () => {
+  const planes = { '-X': 401, '+X': 500, '-Y': 560, '+Y': 731, '-Z': 15, '+Z': 140 };
+  const restored = savedPlan({ name: 'Legacy limits', clearanceBox: { alignment: 'machine', planes } });
+  assert.equal(restored.clearanceBox.alignment, 'cmm');
+  const corners = boxCorners(restored.clearanceBox);
+  verifyPoint(corners[0], { x: 401, y: 560, z: 15 });
+  verifyPoint(corners[7], { x: 500, y: 731, z: 140 });
+  assert.deepEqual(savedPlan(restored).clearanceBox, restored.clearanceBox);
 });

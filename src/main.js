@@ -9,7 +9,7 @@ import './measured-feature.css';
 import './qualification.css';
 import './docked-dialogs.css';
 import './characteristics.css';
-import { Machine, axes, masterStylus, ports, stylusLabel, travel } from './machine.js';
+import { Machine, axes, cmmCoordinates, masterStylus, ports, stylusLabel, travel } from './machine.js';
 import { createScene } from './scene.js';
 import { Console } from './console.js';
 import { layout } from './layout.js';
@@ -407,7 +407,7 @@ function updateConsoleDisplay(m, coordinates) {
       .map(node => [node.dataset.lcd, node]));
     previousMenu = null;
   }
-  for (const axis of axes) setText(positionDisplay[axis], `+${coordinates[axis]}`);
+  for (const axis of axes) setText(positionDisplay[axis], axis === 'x' ? `+${coordinates[axis]}` : coordinates[axis]);
   for (const [key, value] of Object.entries(controller.displayValues())) setText(positionDisplay[key], value);
   positionDisplay.tip.classList.toggle('active', Boolean(m.loaded));
 }
@@ -417,7 +417,7 @@ function updateUI() {
   workstation.update();
   qualification.update();
   const coordinates = {};
-  const tip = m.tipPosition;
+  const tip = cmmCoordinates(m.tipPosition);
   for (const axis of axes) {
     const value = formatInches(tip[axis]);
     setText(elements.coordinates[axis], value);
@@ -428,7 +428,7 @@ function updateUI() {
   setText(elements.touchLock, m.locked ? 'Unlock' : 'Lock jog');
   setText(elements.touchStop, m.stopped ? 'Release' : 'E-stop');
   setText(elements.touchSide, ['Front', 'Left', 'Rear', 'Right'][m.side]);
-  setText(elements.frameLabel, m.position.y > travel.y ? 'REAR SERVICE TRAVEL' : 'MACHINE FRAME');
+  setText(elements.frameLabel, m.position.y > travel.y ? 'REAR SERVICE TRAVEL' : 'CMM COORDINATES');
   const manualQualification = m.qualification?.state === 'manual';
   const collectingFeature = workstation.collectingFeature;
   const settings = [m.mode, Boolean(m.plan), m.drives, m.stopped, Boolean(m.fault), m.loaded, m.manualTool, Boolean(m.dock), m.speed, manualQualification, collectingFeature];
@@ -480,14 +480,18 @@ function updateUI() {
     setText(elements.calibrationProgress, state === 'cancelled' ? `Cancelled · ${counts}` : counts);
     elements.calibrationCenter.hidden = !sphere;
     if (sphere) {
-      setText(elements.calibrationCenter, `Ø${formatInches(sphere.diameter)} in · X ${formatInches(sphere.x)} · Y ${formatInches(sphere.y)} · Z ${formatInches(sphere.z)}`);
+      const center = cmmCoordinates(sphere);
+      setText(elements.calibrationCenter, `Ø${formatInches(sphere.diameter)} in · X ${formatInches(center.x)} · Y ${formatInches(center.y)} · Z ${formatInches(center.z)}`);
     }
   }
   if (m.points.length !== previousPoints) {
     elements.clear.hidden = m.points.length === 0;
-    elements.points.innerHTML = m.points.length ? `<ol>${m.points.map((point, index) => `<li>
+    elements.points.innerHTML = m.points.length ? `<ol>${m.points.map((point, index) => {
+      const location = cmmCoordinates(point);
+      return `<li>
       <b>${m.points.length - index} · ${point.kind}${point.tool ? ` · P${point.tool}` : ''}</b>
-      <code>${axes.map(a => `${a.toUpperCase()} ${formatInches(point[a])}`).join('  ')}</code></li>`).join('')}</ol>` :
+      <code>${axes.map(a => `${a.toUpperCase()} ${formatInches(location[a])}`).join('  ')}</code></li>`;
+    }).join('')}</ol>` :
       '<p>Captured measurements and intermediate positions appear here.</p>';
     previousPoints = m.points.length;
   }

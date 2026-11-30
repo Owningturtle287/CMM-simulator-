@@ -96,7 +96,7 @@ function extraFields(spec) {
     html += records('inputs', 'Source characteristics');
   }
   if ((!spec.results && !spec.resultInput) && (spec.pattern || spec.first === null || spec.first.length)) {
-    let settings = select('alignment', 'Alignment', { base: 'Base Alignment', machine: 'Machine frame' });
+    let settings = select('alignment', 'Alignment', { base: 'Base Alignment', machine: 'CMM coordinates' });
     if (spec.axis) settings += select('axis', spec.id === 'position' ? 'Tolerance zone axis' : 'Direction / axis', signedAxes);
     if (spec.id === 'simple') settings += select('mode', 'Output', { full: '3D distance', axis: 'Signed axis distance', plane: 'Projected radius', angle: 'Projected angle' });
     if (spec.caliper) {
