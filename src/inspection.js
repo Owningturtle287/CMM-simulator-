@@ -19,6 +19,13 @@ export function savedPlan(data) {
   for (const feature of Object.keys(plan.features)) plan.features[feature] = data.features?.[feature] === true;
   plan.checks.height = (plan.features.point || plan.features.plane) && data.checks?.height === true;
   plan.checks.variation = plan.features.plane && data.checks?.variation === true;
+  if (Array.isArray(data.surfacePoints)) {
+    const coords = (value) => value && [value.x, value.y, value.z].every(Number.isFinite);
+    const points = data.surfacePoints.filter((point) =>
+      coords(point) && coords(point.normal) && coords(point.approach) &&
+      Number.isFinite(point.fixture?.x) && Number.isFinite(point.fixture?.y) && typeof point.fixture?.name === 'string');
+    if (points.length) plan.surfacePoints = points;
+  }
   return plan;
 }
 
@@ -88,6 +95,7 @@ export function runInspection(machine, plan) {
   const nominalHeight = alignedPoint({ x, y, z: top }, frame, zero).z;
   const run = { state: 'running', name: plan.name, count: targets.length, samples: [], targets, nominalHeight, checks: { ...plan.checks } };
   const clearance = top + plan.clearance - machine.tipOffset;
+  const forceTravel = machine.triggerDeflection + .2;
   const steps = machine.clearanceSteps();
   steps.push(
     { goal: { x: targets[0].x, y: targets[0].y }, label: 'Moving over the part' },
@@ -99,11 +107,10 @@ export function runInspection(machine, plan) {
     steps.push(
       { goal: xy, label: `Positioning for sample ${index + 1}` },
       { goal: { z: tz - machine.tipOffset + 3 }, label: `Approaching sample ${index + 1}` },
-      { goal: { z: tz - machine.tipOffset }, label: `Probing sample ${index + 1}`, rate: probingRate, contact: true, dwell: .2,
+      { goal: { z: tz - machine.tipOffset - forceTravel }, label: `Probing sample ${index + 1}`, rate: probingRate, partProbe: true, dwell: .2,
         action: () => {
-          const point = machine.tipPosition;
+          const point = machine.saveSurfacePoint('Inspection');
           run.samples.push({ ...alignedPoint(point, frame, zero), feature });
-          machine.points.unshift({ ...point, kind: 'Inspection', tool: machine.loaded });
         } },
       { goal: { z: clearance }, label: 'Retracting to clearance' },
     );

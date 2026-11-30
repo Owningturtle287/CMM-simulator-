@@ -12,7 +12,8 @@
   "dependencies": {
     "html2canvas": "^1.4.1",
     "three": "0.183.2",
-    "three-bvh-csg": "^0.0.19"
+    "three-bvh-csg": "^0.0.19",
+    "three-mesh-bvh": "0.10.0"
   },
   "devDependencies": {
     "vite": "7.3.1"

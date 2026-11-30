@@ -159,6 +159,7 @@ export function layout() {
           <div class="state-line"><span>Drives</span><b id="drive-status"></b></div>
           <div class="state-line"><span>Probe head</span><b>VAST XT gold</b></div>
           <div class="state-line"><span>Active stylus</span><b id="active-stylus"></b></div>
+          <div class="state-line"><span>Probe force</span><output id="probe-force" aria-live="off">0 mN</output></div>
           <div class="state-line"><label for="speed">Speed override</label><b id="speed-value">35%</b></div>
           <input id="speed" type="range" data-speed min="0" max="100" value="35" aria-label="Speed override">
           <div id="calibration-result" class="calibration-result" aria-live="polite" hidden>
@@ -222,7 +223,7 @@ export function layout() {
       <dt>Change a stylus</dt><dd>With drives on and AUTO selected, open Quick Actions and choose Change stylus system. Each adapter slides into its socket from the front. The magnetic receiver releases the old plate and slides the selected plate out. Each system has a single downward tip.</dd>
       <dt>Calibrate the master probe</dt><dd>Select Calibrate master probe in Quick Actions. Set the sphere direction and pressure limit, then confirm to mount the MasterProbe and measure the sphere. Use the Probe view to follow the tip.</dd>
       <dt>Power and reference</dt><dd>Press the red mushroom to stop. Press it again to simulate twisting it loose, then press M to enable drives. For reference travel, press Shift, Return, then F12.</dd>
-      <dt>Record a point</dt><dd>Press M-Point to record the current 3D point. Click the center of the right stick to record an intermediate travel point.</dd>
+      <dt>Record a point</dt><dd>Jog until the ruby touches the workpiece and the Contact light comes on. Captured points appear in the workstation. Click the center of the right stick to record an intermediate travel point.</dd>
       <dt>Console functions</dt><dd>Menu opens the built-in settings. Shift, Return, then F5 or F6 switches AUTO or MAN. The physical keypad uses the same shortcuts. The optional rotary table, articulated probe, and host function keys require their corresponding hardware or software.</dd>
     </dl>
   </dialog>`;

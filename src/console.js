@@ -1,4 +1,4 @@
-import { axes, maxRate, probingRate } from './machine.js';
+import { axes, maxRate } from './machine.js';
 import { formatInches } from './calibration.js';
 
 const sides = ['Front', 'Left', 'Rear', 'Right'];
@@ -149,7 +149,7 @@ export class Console {
       case 'side': return this.setSide((m.side + 1) % sides.length);
       case 'slow':
         m.slow = !m.slow;
-        return m.report(m.slow ? 'SLOW on. Travel limited to probing speed.' : 'SLOW off.');
+        return m.report(m.slow ? 'SLOW on. Travel limited to the 5% override.' : 'SLOW off.');
       case 'swivel': return m.report('The VAST XT gold head has fixed orientation.');
       case 'rotary': return m.report('This setup has no rotary table.');
       case 'intermediate': return m.recordPoint('Intermediate');
@@ -275,7 +275,7 @@ export class Console {
       mode: m.stopped ? 'E-STOP' : m.plan ? 'CNC' : m.drives ? m.mode : 'DRIVES OFF',
       stylus: m.loaded ? 'STYLUS 1' : 'NO STYLUS',
       session: this.sessionName,
-      speed: `${m.scan ? 'SCAN · ' : ''}${m.speed}% · ${formatInches(m.slow ? probingRate : maxRate)} in/s`,
+      speed: `${m.scan ? 'SCAN · ' : ''}${m.effectiveSpeed}% · ${formatInches(maxRate * m.effectiveSpeed / 100)} in/s`,
     };
   }
 }

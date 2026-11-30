@@ -139,6 +139,10 @@ export function workstationLayout() {
                 row('point', 'target', featureNames.point, '<small>1 touch</small>') +
                 row('plane', 'plane', featureNames.plane, '<small>4 touches</small>') +
                 '<li id="inspection-no-features" class="tree-empty">Add a point or plane from the ribbon.</li>')}
+              <details class="inspection-tree" id="inspection-surface-points" open hidden>
+                <summary>${icon('target')}<span>Probed points <small id="inspection-probed-count"></small></span></summary>
+                <ul id="inspection-probed-list" aria-label="Probed points in machine coordinates"></ul>
+              </details>
               <div class="node-properties" data-inspection-properties="point" hidden>
                 <h3>Top point</h3><p>One touch near the center of the placed part’s top.</p>
                 <button type="button" class="inspection-inline" data-inspection-action="remove-point">Remove feature</button>
@@ -224,6 +228,15 @@ export function setupWorkstation(machine, close, releaseInputs, paint) {
   const planLamps = Object.fromEntries(['alignment', 'clearance', 'temperature'].map(id => [id, query(`#inspection-plan-${id}-lamp`)]));
   let plan = defaultPlan(), run, pane = 'plan', selected = '', notice = '';
   let view, showClearance = false, reportKey, viewKey, lastPart, programId = '', leaving;
+  let pointsRendered;
+  machine.onSurfacePoint = (point) => {
+    plan.surfacePoints = [...(plan.surfacePoints ?? []), point];
+  };
+  const capturedList = query('#inspection-probed-list');
+  capturedList.addEventListener('click', (event) => {
+    const button = event.target.closest('button[data-captured-point]');
+    if (button) selectNode(button.dataset.capturedPoint);
+  });
   const files = setupProgramFiles((next,id)=>replacePlan(next,'Program opened.',id), ()=>({plan,id:programId}), (id,name)=>{
     programId=id;plan.name=name;planInput.value=name;notice='Program saved.';syncPlan();
   });
@@ -298,7 +311,24 @@ export function setupWorkstation(machine, close, releaseInputs, paint) {
     ribbonResult.setAttribute('aria-pressed', String(show));
   }
 
+  function syncCapturedPoints() {
+    const points = plan.surfacePoints;
+    if (points === pointsRendered) return;
+    pointsRendered = points;
+    viewKey = undefined;
+    query('#inspection-surface-points').hidden = !points?.length;
+    text(query('#inspection-probed-count'), String(points?.length ?? 0));
+    capturedList.innerHTML = (points ?? []).map((point, index) => {
+      const location = axes.map((axis) => formatInches(point[axis])).join(' ');
+      const normal = axes.map((axis) => point.normal[axis].toFixed(6)).join(' ');
+      return `<li><button type="button" data-captured-point="captured-${index}">
+        ${icon('target')}<span class="inspection-probed-values"><strong>Point ${index + 1}</strong><small>XYZ (in) ${location}<br>IJK ${normal}</small></span>
+      </button></li>`;
+    }).join('');
+  }
+
   function syncPlan() {
+    syncCapturedPoints();
     if (!plan.features.point && !plan.features.plane) plan.checks.height = false;
     if (!plan.features.plane) plan.checks.variation = false;
     for (const [key, value] of Object.entries({ ...plan.features, ...plan.checks })) nodes[key].parentElement.hidden = !value;
@@ -476,7 +506,8 @@ export function setupWorkstation(machine, close, releaseInputs, paint) {
       dialog.showModal();
       if (view || viewUnavailable) return;
       try {
-        view = createInspectionView(query('#inspection-model'), feature => showPane('features', plan.features[feature] ? feature : ''));
+        view = createInspectionView(query('#inspection-model'), feature =>
+          showPane('features', feature.startsWith('captured-') || plan.features[feature] ? feature : ''));
         setCamera('iso');
       } catch (error) {
         viewUnavailable = true;
@@ -506,6 +537,7 @@ export function setupWorkstation(machine, close, releaseInputs, paint) {
       lamp(stylusLamp, ['running', 'manual'].includes(machine.qualification?.state) ? 'motion' : machine.stylusQualification()?.passed ? 'ready' : 'fault');
       text(mountedStylus, machine.loaded ? stylusLabel(ports[machine.loaded - 1]) : 'No stylus mounted');
       if (settings.open) updateSettingsReadout();
+      syncCapturedPoints();
       text(message, machine.plan || pane === 'cmm' ? machine.message : notice || blocker || 'Ready to run the measurement plan.');
       const tip = machine.tipPosition;
       for (const position of positions) text(position, formatInches(tip[position.dataset.inspectionAxis]));
@@ -521,6 +553,10 @@ export function setupWorkstation(machine, close, releaseInputs, paint) {
       updateReport();
       const modelKey = [showClearance, plan.clearance, plan.features.point, plan.features.plane, selected,
         reportKey, running ? [tip.x, tip.y, tip.z].join(',') : ''].join(':');
+      for (const button of capturedList.querySelectorAll('button')) {
+        const active = String(button.dataset.capturedPoint === selected);
+        if (button.getAttribute('aria-pressed') !== active) button.setAttribute('aria-pressed', active);
+      }
       if (view && modelKey !== viewKey) {
         view.update({ plan, selected, run, showClearance, machine });
         viewKey = modelKey;

@@ -1,3 +1,4 @@
+import { probeSurface } from './probe-contact.js';
 import * as THREE from 'three';
 import { Brush, Evaluator, SUBTRACTION } from 'three-bvh-csg';
 
@@ -136,6 +137,7 @@ export function faceAt(body, point) {
   return null;
 }
 
+export const maxImportedTriangles = 200_000;
 export const maxPatternCount = 24;
 export const maxBodyBores = 48;
 
@@ -315,7 +317,7 @@ function primitive(body) {
         body.type === 'cone' ? tip / 2 : diameter / 2,
         diameter / 2,
         height,
-        shapes[body.type].sides ?? 64,
+        shapes[body.type].sides ?? 128,
       );
 }
 const evaluator = new Evaluator();
@@ -330,7 +332,7 @@ function solid(body) {
     if (bore.counterbore) cuts.push(bore.counterbore);
     for (const { diameter, depth } of cuts) {
       const protrusion = bore.face === 'wall' ? Math.max(2, diameter / 2) : 2;
-      const cutter = new Brush(new THREE.CylinderGeometry(diameter / 2, diameter / 2, depth + protrusion, 40));
+      const cutter = new Brush(new THREE.CylinderGeometry(diameter / 2, diameter / 2, depth + protrusion, 128));
       cutter.quaternion.setFromUnitVectors(vector(0, 1, 0), surface.n);
       cutter.position.copy(surface.point).addScaledVector(surface.n, (protrusion - depth) / 2);
       cutter.updateMatrixWorld();
@@ -345,10 +347,29 @@ function solid(body) {
   return geometry;
 }
 
+function importedGeometry({ positions }) {
+  const binary = atob(positions);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  const points = new Float32Array(bytes.buffer);
+  if (!points.every(Number.isFinite)) throw new Error('Invalid mesh vertices.');
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.BufferAttribute(points, 3));
+  geometry.computeVertexNormals();
+  geometry.userData.renderTriangles = true;
+  return geometry;
+}
+
 export function buildPart(design) {
   const group = new THREE.Group();
   const material = new THREE.MeshStandardMaterial({ color: 0x7297b2, roughness: 0.31, metalness: 0.23 });
-  for (const [index, body] of design.bodies.entries()) {
+  if (design.mesh) {
+    material.side = THREE.DoubleSide;
+    const mesh = new THREE.Mesh(importedGeometry(design.mesh), material);
+    mesh.castShadow = mesh.receiveShadow = true;
+    group.add(mesh);
+  }
+  for (const [index, body] of (design.bodies ?? []).entries()) {
     const mesh = new THREE.Mesh(solid(body), material);
     mesh.castShadow = mesh.receiveShadow = true;
     mesh.userData.body = index;
@@ -400,6 +421,7 @@ export function attachPart(design, source, mate) {
   if (
     !target ||
     !validPart(source) ||
+    source.mesh ||
     !partFaces(source.bodies[0]).includes(mate.source) ||
     !Number.isFinite(mate.twist) ||
     !mateLocationFits(target, mate.face, mate.u, mate.v) ||
@@ -425,35 +447,21 @@ export function placePart(design, x, y) {
   const dimensions = bounds.getSize(new THREE.Vector3());
   group.position.set(-center.x, -bounds.min.y, -center.z);
   group.updateMatrixWorld(true);
-  const ray = new THREE.Raycaster();
-  const down = vector(0, -1, 0);
-  const origin = new THREE.Vector3();
+  const surface = probeSurface(group, x, y, new THREE.Box3().setFromObject(group));
   return {
-    design,
-    group,
-    x,
-    y,
-    width: dimensions.x,
-    depth: dimensions.z,
-    top: dimensions.y,
-    heightAt(mx, my) {
-      if (Math.abs(mx - x) > dimensions.x / 2 || Math.abs(my - y) > dimensions.z / 2) return null;
-      ray.set(origin.set(mx - x, dimensions.y + 1, y - my), down);
-      return ray.intersectObjects(group.children, false)[0]?.point.y ?? null;
-    },
+    design, group, x, y, width: dimensions.x, depth: dimensions.z, top: dimensions.y,
+    ...surface,
   };
 }
 
 export function validPart(input) {
-  if (
-    !input ||
-    typeof input.name !== 'string' ||
-    !input.name.trim() ||
-    !Array.isArray(input.bodies) ||
-    !input.bodies.length ||
-    input.bodies.length > 16
-  )
-    return false;
+  if (!input || typeof input.name !== 'string' || !input.name.trim()) return false;
+  if (input.mesh) {
+    const { positions, triangles } = input.mesh;
+    return Number.isInteger(triangles) && triangles > 0 && triangles <= maxImportedTriangles &&
+      typeof positions === 'string' && positions.length === triangles * 48;
+  }
+  if (!Array.isArray(input.bodies) || !input.bodies.length || input.bodies.length > 16) return false;
   return input.bodies.every(
     (body, index) =>
       Object.hasOwn(shapes, body.type) &&

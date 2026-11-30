@@ -53,9 +53,10 @@ export function partEditorLayout() {
           <button type="button" data-part-tab="hole" aria-pressed="false">Holes</button>
           <button type="button" data-part-tab="mate" aria-pressed="false">Mate</button>
           <button type="button" data-part-tab="place" aria-pressed="false">Place</button>
+          <button type="button" data-part-tab="import" aria-pressed="false">Import</button>
         </div>
         <div class="part-controls">
-          <div class="part-selection"><label>Body<select id="part-body"></select></label><label>Face<select id="part-face"></select></label></div>
+          <div class="part-selection" id="part-selection"><label>Body<select id="part-body"></select></label><label>Face<select id="part-face"></select></label></div>
           <section data-part-pane="shape">
             <label>Primitive <select id="part-shape">${shapeOptions}</select></label>
             <div id="part-dimensions"><div id="part-sizes" class="part-fields"></div>
@@ -107,6 +108,17 @@ export function partEditorLayout() {
               <div class="part-fields">${axisLength('first', ' offset (in)', 'part-mate-u')}${axisLength('second', ' offset (in)', 'part-mate-v')}
                 ${length('Rotation (°)', 'part-mate-twist', '0')}</div>
               <button type="submit">Mate faces</button>
+            </form>
+          </section>
+          <section data-part-pane="import" hidden>
+            <form id="part-import-form">
+              <label>3D file<input id="part-import-file" type="file" accept=".stl,.obj,.ply" required></label>
+              <div class="part-fields">
+                <label>File units<select id="part-import-units"><option value="in">Inches</option><option value="mm">Millimeters</option><option value="cm">Centimeters</option><option value="m">Meters</option></select></label>
+                <label>File up axis<select id="part-import-up"><option value="z">Z up</option><option value="y">Y up</option></select></label>
+              </div>
+              <button id="part-import-submit" type="submit">Import mesh</button>
+              <p class="part-note">STL, OBJ, or PLY with faces. Select the units used when the file was exported.</p>
             </form>
           </section>
           <section data-part-pane="place" hidden>
@@ -325,7 +337,7 @@ export function setupPartEditor(machine, close) {
     for (const name of ['polar-radius', 'polar-angle', 'polar-sweep']) $(name).hidden = type !== 'polar';
   }
   function refreshPreview() {
-    if (!view) return;
+    if (!view || design.mesh) return;
     if (pane !== 'hole') {
       if (pane === 'mate') {
         const { xSign, ySign } = faceCoordinates(body(), face, false);
@@ -373,6 +385,11 @@ export function setupPartEditor(machine, close) {
   }
   function controls() {
     $('name').value = design.name;
+    const imported = Boolean(design.mesh);
+    $('selection').hidden = imported;
+    for (const tab of dialog.querySelectorAll('[data-part-tab]'))
+      tab.disabled = imported && ['shape', 'hole', 'mate'].includes(tab.dataset.partTab);
+    if (imported) return;
     $('body').replaceChildren(
       ...design.bodies.map((piece, i) => new Option(`${i + 1} · ${shapes[piece.type].label}`, i)),
     );
@@ -399,7 +416,7 @@ export function setupPartEditor(machine, close) {
     loadHole(clonedHole ? { ...clonedHole, face, u, v } : null);
   }
   function rebuild(fit = false) {
-    if (!partFaces(body()).includes(face)) {
+    if (!design.mesh && !partFaces(body()).includes(face)) {
       face = partFaces(body())[0];
       u = v = 0;
     }
@@ -423,8 +440,10 @@ export function setupPartEditor(machine, close) {
     clonedHole = null;
     key = id;
     index = u = v = 0;
-    face = partFaces(body())[0];
+    face = design.mesh ? 'top' : partFaces(body())[0];
     rebuild(true);
+    if (design.mesh) showPane('place');
+    else if (pane === 'import' || pane === 'place') showPane('shape');
     list();
   }
   function bounded() {
@@ -670,7 +689,7 @@ export function setupPartEditor(machine, close) {
   }
 
   function mateSource() {
-    return mateChoice === cloneId ? cloneSource() : catalog.find((item) => item.id === mateChoice)?.design;
+    return mateChoice === cloneId ? cloneSource() : catalog.find((item) => item.id === mateChoice && !item.design.mesh)?.design;
   }
 
   function showSourceFaces() {
@@ -708,12 +727,13 @@ export function setupPartEditor(machine, close) {
   );
 
   function renderToolbox() {
-    if (mateChoice !== cloneId && !catalog.some((item) => item.id === mateChoice)) mateChoice = cloneId;
+    const editable = catalog.filter((item) => !item.design.mesh);
+    if (mateChoice !== cloneId && !editable.some((item) => item.id === mateChoice)) mateChoice = cloneId;
     const toolbox = $('toolbox');
     for (const child of toolbox.children) thumbnailWatcher.unobserve(child);
     toolbox.replaceChildren();
-    $('toolbox-empty').hidden = Boolean(catalog.length);
-    for (const { id, design: source } of [{ id: cloneId, design: cloneSource() }, ...catalog]) {
+    $('toolbox-empty').hidden = Boolean(editable.length);
+    for (const { id, design: source } of [{ id: cloneId, design: cloneSource() }, ...editable]) {
       const button = document.createElement('button');
       button.type = 'button';
       button.className = 'part-brick';
@@ -812,6 +832,30 @@ export function setupPartEditor(machine, close) {
     }
     return true;
   }
+  $('import-form').onsubmit = async (event) => {
+    event.preventDefault();
+    if (!flush()) return;
+    const input = $('import-file');
+    const file = input.files[0];
+    if (!file) return;
+    $('import-submit').disabled = true;
+    const previousDesign = design;
+    const options = { units: $('import-units').value, up: $('import-up').value };
+    try {
+      const { importPartMesh, maxMeshFileSize } = await import('./mesh-import.js');
+      if (file.size > maxMeshFileSize) throw new Error('The file is larger than 32 MB.');
+      const next = importPartMesh(file.name, await file.arrayBuffer(), options);
+      if (design !== previousDesign || !dialog.open) return;
+      reset(next);
+      input.value = '';
+      status(`Imported ${next.name} · ${next.mesh.triangles.toLocaleString()} triangles. Choose where to place it.`);
+    } catch (error) {
+      status(error instanceof Error ? error.message : 'The mesh could not be read.');
+    } finally {
+      $('import-submit').disabled = false;
+    }
+  };
+
   $('place-form').onsubmit = (event) => {
     event.preventDefault();
     if (!flush() || !idle() || !bounded()) return;
@@ -842,7 +886,7 @@ export function setupPartEditor(machine, close) {
       view ??= createPartView($('viewport'), select);
       rebuild(true);
       list();
-      status('Select a face to place a hole or mate another body.');
+      status(design.mesh ? 'Imported mesh ready to place on the granite.' : 'Select a face to place a hole or mate another body.');
     },
   };
 }

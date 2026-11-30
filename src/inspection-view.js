@@ -36,6 +36,39 @@ export function createInspectionView(container, selectFeature) {
     scene.add(marker);
     return marker;
   });
+  const captured = new THREE.Group();
+  const dotGeometry = new THREE.SphereGeometry(0.0016, 14, 10);
+  const arrowStem = new THREE.CylinderGeometry(0.00048, 0.00048, 0.011, 10);
+  const arrowTip = new THREE.ConeGeometry(0.00165, 0.004, 12);
+  const normalMaterial = new THREE.MeshStandardMaterial({ color: 0x1a714d, emissive: 0x08331c });
+  const selectedMaterial = new THREE.MeshStandardMaterial({ color: 0xf2ad36, emissive: 0x633600 });
+  const vertical = new THREE.Vector3(0, 1, 0);
+  scene.add(captured);
+  let capturedPoints, capturedPart, capturedSelection;
+  function showCaptured(points, selected) {
+    if (points === capturedPoints && part === capturedPart && selected === capturedSelection) return;
+    capturedPoints = points;
+    capturedPart = part;
+    capturedSelection = selected;
+    captured.clear();
+    if (!part) return;
+    for (const [index, point] of (points ?? []).entries()) {
+      if (point.fixture.name !== part.design.name || point.fixture.x !== part.x || point.fixture.y !== part.y) continue;
+      const feature = `captured-${index}`;
+      const material = selected === feature ? selectedMaterial : normalMaterial;
+      const marker = new THREE.Group();
+      marker.position.set((point.x - part.x) / 1000, point.z / 1000, (part.y - point.y) / 1000);
+      marker.quaternion.setFromUnitVectors(vertical, new THREE.Vector3(point.normal.x, point.normal.z, -point.normal.y).normalize());
+      const dot = new THREE.Mesh(dotGeometry, material);
+      const stem = new THREE.Mesh(arrowStem, material);
+      const arrow = new THREE.Mesh(arrowTip, material);
+      for (const mesh of [dot, stem, arrow]) mesh.userData.feature = feature;
+      stem.position.y = .0055;
+      arrow.position.y = .013;
+      marker.add(dot, stem, arrow);
+      captured.add(marker);
+    }
+  }
   const rim = new THREE.LineLoop(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0x407bac }));
   rim.visible = false;
   scene.add(rim);
@@ -107,6 +140,7 @@ export function createInspectionView(container, selectFeature) {
   }
   function update({ plan, selected, run, showClearance, machine }) {
     if (part !== machine.part) changePart(machine.part);
+    showCaptured(plan.surfacePoints, selected);
     const targets = inspectionTargets(plan.features, part);
     for (const [i, marker] of markers.entries()) {
       const t = targets[i];
@@ -141,8 +175,8 @@ export function createInspectionView(container, selectFeature) {
     cursor.set((2 * (event.clientX - r.x)) / r.width - 1, 1 - (2 * (event.clientY - r.y)) / r.height);
     ray.setFromCamera(cursor, camera);
     const hit = ray.intersectObjects(
-      markers.filter((marker) => marker.visible),
-      false,
+      [...markers.filter((marker) => marker.visible), captured],
+      true,
     )[0];
     if (hit) selectFeature(hit.object.userData.feature);
   });

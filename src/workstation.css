@@ -261,6 +261,8 @@
 }
 .inspection-tree button[aria-current=true] { background: var(--station-selected); border-color: #bdd4ea; }
 .inspection-tree button small { margin-left: auto; color: #4a637a; font-size: 10px; white-space: nowrap; }
+.inspection-probed-values { display: grid; gap: 2px; min-width: 0; }
+.inspection-tree .inspection-probed-values small { margin: 0; white-space: normal; overflow-wrap: anywhere; }
 .tree-empty { padding: 6px 4px; color: var(--station-muted); font-size: 11px; }
 .cmm-actions { display: grid; gap: 3px; padding: 7px; }
 .workstation-shell .cmm-action {

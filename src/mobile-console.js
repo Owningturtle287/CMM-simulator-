@@ -72,6 +72,11 @@ export function mobileConsole(joystick, logo) {
           ${key('space', 'Space')}${key('return', 'Return')}
         </div>
       </section>
+      <div class="touch-indicators" role="group" aria-label="Machine indicators">
+        ${[['drives', 'Drives'], ['cnc', 'CNC'], ['probing', 'Probing'], ['contact', 'Contact'], ['error', 'Error']].map(([id, name]) =>
+          `<span><i data-lamp="${id}" aria-hidden="true"></i>${name}</span>`).join('')}
+        <output id="touch-probe-force" aria-label="Probe sensing force" aria-live="off">0 mN</output>
+      </div>
     </div>
     <div class="touch-wing">
       ${joystick('xy')}

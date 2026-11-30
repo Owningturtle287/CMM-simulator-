@@ -70,7 +70,7 @@ export function setupBaseAlignment(machine, apply, viewMachine) {
   const preferences = ['manual', 'automatic', 'zero'];
   const status = get('alignment-status');
   const execute = get('execute').querySelector('span');
-  const instruction = 'Record two M-Points on the part top. Touch the origin first, then a point along +X. Reopen Base Alignment to apply them.';
+  const instruction = 'Touch the part top to capture two points. Touch the origin first, then a point along +X. Reopen Base Alignment to apply them.';
   let plan, draft, capture;
 
   function populate() {

@@ -44,6 +44,8 @@ const elements = {
   touchSpeedTrack: $('.touch-speed-track'),
   touchLock: $('#touch-lock-label'),
   touchStop: $('#touch-stop-label'),
+  probeForce: $('#probe-force'),
+  touchForce: $('#touch-probe-force'),
   touchSide: $('#touch-side-label'),
   points: $('#points'),
   clear: $('#clear-points'),
@@ -452,6 +454,9 @@ function updateUI() {
       setText(option, `${stylusLabel(ports[id - 1])}${status}`);
     }
   }
+  const force = `${Math.round(m.sensingForce)} mN`;
+  setText(elements.touchForce, force);
+  setText(elements.probeForce, force);
   const lamps = {
     'lock-left': m.locked, 'lock-right': m.locked, [`side-${m.side}`]: true,
     slow: m.slow || (m.speed < 10 && Math.floor(performance.now() / 350) % 2 === 0),

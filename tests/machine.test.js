@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import { Machine, axisTravel, masterStylus, orientJog, ports, rack, rackCoverOpening, rackSeat, rackSlide, startingPosition, travel, worldPosition } from '../src/machine.js';
 import { Console } from '../src/console.js';
 import { referenceSphere } from '../src/calibration.js';
+import { newBody, newPart, placePart } from '../src/part-model.js';
 
 const still = { x: 0, y: 0, z: 0 };
-const workpiece = { x:450,y:655,width:100,depth:100,top:82,design:{name:'Test part'},heightAt:(x,y)=>Math.abs(x-450)<=50&&Math.abs(y-655)<=50?82:null };
 function run(machine, predicate, seconds = 125) {
   for (let i = 0; i < seconds * 20 && !predicate(); i++) machine.update(0.05, still);
   assert.ok(predicate(), machine.message);
@@ -139,17 +139,98 @@ test('rack clearance recovery cannot push an interrupted pickup back into its po
   assert.equal(m.dock, null);
 });
 
-test('practice contact is limited to its top, and points keep their original coordinates', () => {
-  const m = new Machine();
-  assert.ok(m.installPart(workpiece));
-  m.speed = 100;
-  for (let i = 0; i < 100; i++) m.update(0.05, { z: -1 });
-  assert.equal(m.position.z, workpiece.top);
-  assert.ok(m.touching);
-  assert.ok(m.recordPoint('Measurement'));
-  m.update(0.05, { z: 1 });
-  assert.equal(m.points[0].z, workpiece.top);
-  assert.ok(m.position.z > workpiece.top);
+test('workpiece touch records one surface point as force builds and the ruby stays tangent', () => {
+  const machine = new Machine();
+  machine.speed = 100;
+  assert.ok(machine.installPart(placePart(newPart(), 450, 655)));
+  const received = [];
+  machine.onSurfacePoint = (point) => received.push(point);
+  for (let i = 0; i < 100 && !machine.workContact; i++) machine.update(.05, { z: -1 });
+  assert.equal(machine.sensingForce, 0);
+  assert.equal(machine.points.length, 0);
+  assert.ok(Math.abs(machine.tipPosition.z - 38) < 1e-7);
+  for (let i = 0; i < 15 && !machine.touching; i++) machine.update(.05, { z: -1 });
+  assert.ok(machine.touching);
+  assert.ok(machine.sensingForce >= 200);
+  assert.ok(machine.probeDeflection.z > 0);
+  assert.ok(Math.abs(machine.tipPosition.z - 38) < 1e-7);
+  assert.ok(machine.recordPoint('Measurement'));
+  assert.equal(received[0], machine.points[0]);
+  assert.equal(machine.points.length, 1);
+  assert.equal(machine.points[0].z, 38);
+  assert.ok(Math.abs(machine.points[0].normal.z - 1) < 1e-9);
+  assert.deepEqual(machine.points[0].approach, { x: 0, y: 0, z: -1 });
+  machine.update(.05, { z: 1 });
+  assert.equal(machine.touching, false);
+  assert.equal(machine.sensingForce, 0);
+  assert.ok(machine.position.z > 38);
+});
+
+test('opposite bore walls and a cylinder OD can be probed laterally within tessellation tolerance', () => {
+  const machine = new Machine();
+  const piece = newPart();
+  piece.bodies[0].holes.push({ face: 'top', u: 0, v: 0, diameter: 16, depth: 10, through: true });
+  assert.ok(machine.installPart(placePart(piece, 450, 655)));
+  machine.position = { x: 450, y: 655, z: 25 };
+  machine.speed = 100;
+  for (let i = 0; i < 50 && !machine.touching; i++) machine.update(.05, { x: 1 });
+  assert.equal(machine.fault, '');
+  const contact = machine.points[0];
+  assert.ok(contact.normal.x < -0.999 && contact.approach.x === 1);
+  const center = machine.workContact.center;
+  assert.ok(Math.abs(Math.hypot(center.x - contact.x, center.y - contact.y, center.z - contact.z) - 1.5) < 1e-7);
+
+  for (let i = 0; i < 50 && !machine.fault; i++) machine.update(.05, { x: 1 });
+  assert.equal(machine.fault, 'Probe overload');
+  assert.equal(machine.points.length, 1);
+  assert.deepEqual(machine.workContact.center, center);
+  const halted = { ...machine.position };
+  machine.update(.05, { x: -1 });
+  assert.deepEqual(machine.position, halted);
+  machine.slow = true;
+  for (let i = 0; i < 75 && machine.points.length < 2; i++) machine.update(.05, { x: -1 });
+  assert.equal(machine.fault, '');
+  assert.equal(machine.points.length, 2);
+  assert.ok(Math.abs(machine.points[0].x - machine.points[1].x + 16) < .005);
+
+  const cylinder = new Machine();
+  cylinder.speed = 100;
+  assert.ok(cylinder.installPart(placePart({ name: 'Steel cylinder', bodies: [newBody('cylinder')] }, 450, 655)));
+  cylinder.position = { x: 510, y: 655, z: 18 };
+  for (let i = 0; i < 50 && !cylinder.touching; i++) cylinder.update(.05, { x: -1 });
+  assert.equal(cylinder.fault, '');
+  assert.ok(Math.abs(cylinder.points[0].x - 488) < .005);
+  assert.ok(cylinder.points[0].normal.x > .999);
+});
+
+test('a shoulder hitting the shaft stops movement without creating a point', () => {
+  const machine = new Machine();
+  const piece = { name: 'Overhang', bodies: [
+    { ...newBody(), size: { width: 50, height: 30, depth: 50 } },
+    { ...newBody('box', { parent: 0, face: 'top', source: 'bottom', u: 0, v: 0, twist: 0 }),
+      size: { width: 100, height: 10, depth: 50 } },
+  ] };
+  assert.ok(machine.installPart(placePart(piece, 450, 655)));
+  machine.position = { x: 515, y: 655, z: 15 };
+  machine.speed = 100;
+  for (let i = 0; i < 15 && !machine.fault; i++) machine.update(.05, { x: -1 });
+  assert.equal(machine.fault, 'Stylus assembly obstruction');
+  assert.equal(machine.points.length, 0);
+});
+
+test('SLOW matches a five percent override and respects a lower slider setting', () => {
+  const slow = new Machine(), five = new Machine();
+  slow.slow = true;
+  five.speed = 5;
+  for (const input of [{ x: 1, z: -1 }, { y: .42 }, { x: -.2 }]) {
+    slow.update(.05, input);
+    five.update(.05, input);
+    assert.deepEqual(slow.position, five.position);
+  }
+  slow.speed = five.speed = 2;
+  slow.update(.05, { x: 1 });
+  five.update(.05, { x: 1 });
+  assert.deepEqual(slow.position, five.position);
 });
 
 test('the master gauge length changes only the tip readout and every ruby clears its shaft', () => {

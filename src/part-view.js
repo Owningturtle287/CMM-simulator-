@@ -103,7 +103,7 @@ export function createPartView(container, onFace) {
       disposePart(model);
     }
     model = replacement;
-    datum.visible = Boolean(prismDatum(next.bodies[0]));
+    datum.visible = Boolean(next.bodies && prismDatum(next.bodies[0]));
     model.scale.setScalar(0.001);
     scene.add(model);
     model.updateMatrixWorld(true);
@@ -131,7 +131,7 @@ export function createPartView(container, onFace) {
     press = null;
   });
   surface.addEventListener('pointerup', (e) => {
-    if (!press || !model || Math.hypot(e.clientX - press[0], e.clientY - press[1]) > 8) return;
+    if (!press || !model || design.mesh || Math.hypot(e.clientX - press[0], e.clientY - press[1]) > 8) return;
     press = null;
     const rect = surface.getBoundingClientRect();
     cursor.set((2 * (e.clientX - rect.left)) / rect.width - 1, 1 - (2 * (e.clientY - rect.top)) / rect.height);
@@ -159,6 +159,7 @@ export function createPartView(container, onFace) {
       render();
     },
     select(index, face, u, v, bores, valid = true) {
+      if (design?.mesh) return;
       const changed = index !== activeBody || face !== activeFace;
       if (changed && overlay) {
         overlay.removeFromParent();

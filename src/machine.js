@@ -2,8 +2,13 @@ import { fitSphere, pressureLimits, qualificationDirections, qualificationModes,
 
 export const axes = ['x', 'y', 'z'];
 export const travel = { x: 900, y: 1200, z: 800 };
-export const maxRate = 250;
+export const maxRate = 220;
 export const probingRate = 8;
+export const slowOverride = 5;
+const contactStiffness = 750; // mN/mm in the simulated sensor.
+const contactFeed = 2.5; // mm/s once the stylus meets a surface.
+const overloadForce = 1200; // mN, simulated overload threshold.
+const maxDeflection = 2; // mm, VAST XT gold travel.
 export const frame = { originX: 450, originY: 840, ramLead: 132 };
 export const rack = { y: 1460, approach: 1315, plate: 386, safe: 550, halfWidth: 454, latchGap: 1.4, separation: 28 };
 export const axisTravel = { ...travel, y: rack.y };
@@ -36,6 +41,10 @@ export const stylusLabel = stylus => `${stylus.name} · Ø${stylus.diameter} mm`
 export const startingPosition = { x: 450, y: 655, z: 530 };
 const referencePosition = { x: 0, y: 0, z: 800 };
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
+const dot = (a, b) => a.x * b.x + a.y * b.y + a.z * b.z;
+const difference = (a, b) => ({ x: a.x - b.x, y: a.y - b.y, z: a.z - b.z });
+const length = ({x, y, z}) => Math.hypot(x, y, z);
+const interpolate = (a, b, t) => ({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, z: a.z + (b.z - a.z) * t });
 
 export const worldPosition = ({ x, y, z }) => [(x - frame.originX) / 1000, z / 1000, (frame.originY - y) / 1000];
 
@@ -87,6 +96,8 @@ export class Machine {
       if (height !== null && this.tipPosition.z < height + 25) return this.report('Raise the probe before placing the part beneath it.');
     }
     this.part = part;
+    this.workContact = null;
+    this.touching = false;
     this.report(part ? `${part.design.name} placed on the granite.` : 'The granite is clear.');
     return true;
   }
@@ -113,7 +124,24 @@ export class Machine {
   }
 
   get tipPosition() {
-    return { ...this.position, z: this.position.z + this.tipOffset };
+    const base = this.workContact?.head ?? this.position;
+    return { ...base, z: base.z + this.tipOffset };
+  }
+
+  get probeDeflection() {
+    return this.workContact ? difference(this.workContact.head, this.position) : null;
+  }
+
+  get sensingForce() {
+    return this.workContact?.pressure ?? 0;
+  }
+
+  get triggerDeflection() {
+    return this.pressureLimit(this.loaded, this.mountedStylus) / contactStiffness;
+  }
+
+  get effectiveSpeed() {
+    return this.slow ? Math.min(this.speed, slowOverride) : this.speed;
   }
 
 
@@ -183,7 +211,7 @@ export class Machine {
     if (!this.plan && this.qualification?.state !== 'manual') return false;
     if (['running', 'manual'].includes(this.qualification?.state)) this.qualification.state = 'cancelled';
     this.plan = null;
-    this.touching = false;
+    this.touching = Boolean(this.workContact?.triggered);
     this.clearVelocity();
     this.report('Automatic travel cancelled.');
     return true;
@@ -437,7 +465,7 @@ export class Machine {
   }
 
   manualStylus(mount) {
-    if (this.plan || this.dock) return this.report('Clear the rack before handling a stylus.');
+    if (this.plan || this.dock || this.workContact) return this.report('Clear the rack or retract from the workpiece before handling a stylus.');
     if (this.qualification?.state === 'manual') return this.report('Finish or cancel the manual qualification before handling a stylus.');
     if (mount && !this.loaded && this.manualTool) {
       if (this.position.z + stylusLength < ports[this.manualTool - 1].length) {
@@ -469,6 +497,10 @@ export class Machine {
         return this.report('Move to another spot on the sphere before recording.');
       }
       this.captureQualificationContact(run);
+    } else if (kind === 'Measurement' && this.part) {
+      if (!this.workContact?.triggered) return this.report('Touch the workpiece to capture a surface point.');
+      this.report('Surface point already captured.');
+      return true;
     }
     this.points.unshift({ ...this.tipPosition, kind, tool: this.loaded });
     this.report(`${kind} point recorded.`);
@@ -489,7 +521,7 @@ export class Machine {
   advancePlan(seconds) {
     const { steps, index } = this.plan;
     const step = steps[index];
-    const rate = Math.min(maxRate * this.speed / 100, step.rate ?? maxRate);
+    const rate = Math.min(maxRate * this.effectiveSpeed / 100, step.rate ?? maxRate);
     if (rate === 0) {
       step.velocity = 0;
       return;
@@ -508,23 +540,30 @@ export class Machine {
       this.probing = true;
       if (circle.distance < length) return;
     } else {
-      const dx = (step.goal.x ?? this.position.x) - this.position.x;
-      const dy = (step.goal.y ?? this.position.y) - this.position.y;
-      const dz = (step.goal.z ?? this.position.z) - this.position.z;
-      const distance = Math.hypot(dx, dy, dz);
-      if (distance > 0) {
-        step.velocity = Math.min(rate, (step.velocity ?? 0) + acceleration * seconds, Math.sqrt(2 * acceleration * distance));
-        const fraction = Math.min(1, step.velocity * seconds / distance);
-        if (fraction < 1) {
-          this.position.x += dx * fraction;
-          this.position.y += dy * fraction;
-          this.position.z += dz * fraction;
+      if (step.partProbe && this.workContact?.triggered) {
+        this.touching = this.probing = true;
+      } else {
+        const goal = { ...this.position, ...step.goal };
+        const distance = length(difference(goal, this.position));
+        let fraction = 1;
+        if (distance > 0) {
+          step.velocity = Math.min(rate, (step.velocity ?? 0) + acceleration * seconds, Math.sqrt(2 * acceleration * distance));
+          fraction = Math.min(1, step.velocity * seconds / distance);
+          const next = fraction < 1 ? interpolate(this.position, goal, fraction) : goal;
+          const handled = this.moveAgainstWorkpiece(next, seconds, step.partProbe ? 'probe' : 'travel');
+          if (!this.plan) return;
+          if (!handled) this.position = next;
+          if (step.partProbe && this.workContact?.triggered) this.touching = this.probing = true;
+          else if (fraction < 1 || handled) return;
+        }
+        if (step.partProbe && !this.workContact?.triggered) {
+          this.abort();
+          this.report('No workpiece contact at the programmed target.');
           return;
         }
-        Object.assign(this.position, step.goal);
+        this.touching ||= Boolean(step.contact);
+        this.probing ||= this.touching;
       }
-      this.touching = Boolean(step.contact);
-      this.probing = this.touching;
     }
     step.dwell = (step.dwell ?? 0) - seconds;
     if (step.dwell > 0) return;
@@ -541,27 +580,115 @@ export class Machine {
     const isActive = axes.some(axis => Math.abs(input[axis] ?? 0) > 0.09);
     this.idle = isActive && !this.locked ? 0 : this.idle + seconds;
     if (this.idle >= 60 && !this.locked) this.lock();
-    if (!isActive) this.touching = false;
+    if (!isActive) this.touching = Boolean(this.workContact?.triggered);
     if (!isActive || this.locked || this.dock || (this.fault && !this.slow)) return;
     const direction = orientJog(input, this.side);
     const next = { ...this.position };
-    const cap = maxRate * this.speed / 100;
+    const cap = maxRate * this.effectiveSpeed / 100;
     for (const axis of axes) {
       if (this.locks[axis]) continue;
       const value = direction[axis];
       const magnitude = Math.abs(value);
       if (magnitude <= 0.09) continue;
-      const rate = this.slow ? probingRate * magnitude :
-        magnitude < 0.37 ? probingRate * (magnitude - 0.09) / 0.28 :
+      const rate = magnitude < 0.37 ? probingRate * (magnitude - 0.09) / 0.28 :
           magnitude <= 0.58 ? probingRate : probingRate + (maxRate - probingRate) * (magnitude - 0.58) / 0.42;
-      this.probing ||= rate <= probingRate && cap > 0;
+      this.probing ||= Math.min(rate, cap) <= maxRate * slowOverride / 100 && cap > 0;
       const minimum = axis === 'z' ? Math.max(0, -this.tipOffset) : 0;
       next[axis] = clamp(next[axis] + Math.sign(value) * Math.min(rate, cap) * seconds, minimum, axisTravel[axis]);
     }
-    this.applyJog(next);
+    this.applyJog(next, seconds);
   }
 
-  applyJog(next) {
+  saveSurfacePoint(kind = 'Measurement') {
+    const { point, normal, approach } = this.workContact;
+    const captured = { ...point, normal, approach, fixture: { x: this.part.x, y: this.part.y, name: this.part.design.name }, kind, tool: this.loaded };
+    this.points.unshift(captured);
+    if (kind === 'Measurement') this.onSurfacePoint?.(captured);
+    return captured;
+  }
+
+  workpieceFault(reason) {
+    if (this.plan) this.abort();
+    this.fault = reason;
+    this.report(`${reason}. Select SLOW and jog away.`);
+  }
+
+  moveAgainstWorkpiece(next, seconds, mode) {
+    if (!this.part) return false;
+    const stylus = ports[this.loaded - 1];
+    const ruby = stylus ? stylus.diameter / 2 : 0;
+    const offset = this.tipOffset + ruby;
+    const ball = (position) => ({ ...position, z: position.z + offset });
+    const receiver = stylusLength - offset;
+    const shaftTop = stylus?.measuringLength ? stylus.measuringLength - ruby : receiver - 49;
+    const assembly = {
+      head: { half: vastXT.width / 2, bottom: receiver + 8, top: receiver + vastXT.height },
+      shaft: stylus && { radius: stylus.shaftDiameter / 2, bottom: 0, top: shaftTop },
+      collar: stylus && { radius: (stylus.bodyDiameter ?? 11) / 2, bottom: shaftTop, top: receiver - 38.5 },
+      plate: stylus && { radius: vastXT.plateDiameter / 2, bottom: receiver - 12, top: receiver + 1 },
+    };
+    let contact = this.workContact;
+    if (!contact) {
+      const hit = stylus && this.part.sweep?.(ball(this.position), ball(next), ruby);
+      const stop = hit ? interpolate(this.position, next, hit.fraction) : next;
+      if (this.part.obstruction?.(ball(this.position), ball(stop), assembly)) {
+        this.workpieceFault('Stylus assembly obstruction');
+        return true;
+      }
+      if (!hit) return false;
+      this.position = stop;
+      if (mode === 'travel') {
+        this.workpieceFault('Workpiece obstruction');
+        return true;
+      }
+      this.workContact = contact = { ...hit, head: stop, pressure: 0, triggered: false };
+      this.probing = true;
+      return true;
+    }
+
+    const delta = difference(next, this.position);
+    const previous = difference(this.position, contact.head);
+    if (this.fault && dot(delta, previous) >= 0 && dot(delta, contact.normal) <= 0) return true;
+    const feed = this.fault || dot(delta, contact.normal) > 0 ? maxRate : contactFeed;
+    const advance = interpolate(this.position, next, Math.min(1, feed * seconds / (length(delta) || 1)));
+    const displacement = difference(advance, contact.head);
+    const compression = -dot(displacement, contact.normal);
+    if (compression < -1e-7) {
+      // Return to the undeflected pose first, then test released travel normally.
+      this.position = contact.head;
+      this.workContact = null;
+      this.touching = false;
+      if (this.fault) {
+        this.fault = '';
+        this.report('Collision cleared.');
+      }
+      return this.moveAgainstWorkpiece(next, seconds, mode);
+    }
+    const pressure = Math.max(0, compression) * contactStiffness;
+    if (length(displacement) >= maxDeflection || pressure > overloadForce ||
+        this.part.obstruction?.(ball(this.position), ball(advance), { head: assembly.head })) {
+      this.workpieceFault('Probe overload');
+      return true;
+    }
+    this.position = advance;
+    contact.pressure = pressure;
+    if (!contact.triggered && contact.pressure + 1e-7 >= this.pressureLimit(this.loaded, this.mountedStylus)) {
+      contact.triggered = true;
+      if (mode === 'jog' && this.qualification?.state !== 'manual') {
+        this.saveSurfacePoint();
+        this.report('Surface point captured.');
+      }
+    }
+    this.touching = contact.triggered;
+    this.probing = true;
+    if (this.fault && length(displacement) < length(previous) - 1e-7) {
+      this.fault = '';
+      this.report('Collision cleared.');
+    }
+    return true;
+  }
+
+  applyJog(next, seconds = 0.05) {
     if (axes.every(axis => next[axis] === this.position[axis])) return;
     const headHalf = vastXT.width / 2;
     const inRack = next.y > rack.y - 61 - headHalf &&
@@ -610,19 +737,7 @@ export class Machine {
         return;
       }
     }
-    const partHeight = stylus ? this.part?.heightAt(next.x, next.y) : null;
-    if (partHeight != null && next.z + tipOffset < partHeight) {
-      const previousHeight = this.part.heightAt(this.position.x, this.position.y);
-      if (next.x === this.position.x && next.y === this.position.y && this.position.z + tipOffset >= partHeight - .001) {
-        this.position = { ...next, z: partHeight - tipOffset };
-        if (!this.touching) this.report('Stylus contact. Press M-Point to accept the point.');
-        this.touching = true;
-      } else if (previousHeight == null || this.position.z + tipOffset >= previousHeight - .001) {
-        this.fault = 'Workpiece obstruction';
-        this.report('Workpiece obstruction. Select SLOW and jog away.');
-      }
-      return;
-    }
+    if (this.moveAgainstWorkpiece(next, seconds, 'jog')) return;
     this.touching = false;
     if (this.fault) {
       this.fault = '';

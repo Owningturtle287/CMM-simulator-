@@ -113,6 +113,7 @@ function materials() {
   const granite = graniteTexture();
   const brush = brushedTexture();
   return {
+    workpiece: new THREE.MeshStandardMaterial({ color: 0xa8b3bb, metalness: 0.87, roughness: 0.24, envMapIntensity: 1.28, side: THREE.DoubleSide }),
     granite: metal(0xc1c7ca, 0.12, 0.29, { map: granite, bumpMap: granite, bumpScale: 0.0017, envMapIntensity: 0.52 }),
     graniteEdge: metal(0xaab1b5, 0.07, 0.43, { map: granite, bumpMap: granite, bumpScale: 0.004 }),
     white: metal(0xe9edf1, 0.23, 0.29),
@@ -492,7 +493,7 @@ function buildStylus(parent, m, port, adapter) {
   const shaftMaterial = port.measuringLength ? m.carbide : m.steel;
   cylinder(parent, shaftMaterial, port.shaftDiameter / 2000, length - shaftTop - ball,
     0, -(length + shaftTop - ball) / 2, 0, 14);
-  addMesh(parent, new THREE.SphereGeometry(ball, 18, 12), m.ruby, 0, -length + ball, 0);
+  addMesh(parent, new THREE.SphereGeometry(ball, 40, 26), m.ruby, 0, -length + ball, 0);
   if (port.measuringLength) transverseFastener(parent, m.markRed, 0.0032, 0.0005, 0.001, -0.007, 0.0348);
 }
 
@@ -992,6 +993,7 @@ export function createScene(container, onWorkstation, onPartWorkshop) {
 
   let x, y, z, lastLoaded, lastHeld, lastArtifact, lastDock, lastOpening;
   let lastTransfer, lastOffset, lastSphereNumber = referenceSphere.number;
+  const puckOffset = new THREE.Vector3();
   let shadowPending = true, nextShadow = 0;
   return {
     setView,
@@ -1047,13 +1049,22 @@ export function createScene(container, onWorkstation, onPartWorkshop) {
         lastOffset = transfer?.offset;
         dirty = shadowPending = true;
       }
+      const deflection = machine.probeDeflection;
+      const offset = deflection ? [deflection.x / 1000, deflection.z / 1000, -deflection.y / 1000] : [0, 0, 0];
+      if (puckOffset.x !== offset[0] || puckOffset.y !== offset[1] || puckOffset.z !== offset[2]) {
+        puckOffset.set(...offset);
+        moving.stylus.position.copy(puckOffset);
+        dirty = true;
+      }
       if (lastArtifact !== part) {
         artifact.clear();
         if (lastArtifact) disposePart(lastArtifact.group);
         if (part) {
           artifact.position.set(...worldPosition({x:part.x,y:part.y,z:0}));
           artifact.scale.setScalar(.001);
-          artifact.add(part.group.clone(true));
+          const workpiece = part.group.clone(true);
+          for (const mesh of workpiece.children) mesh.material = m.workpiece;
+          artifact.add(workpiece);
         }
         lastArtifact = part;
         dirty = shadowPending = true;

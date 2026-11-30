@@ -41,7 +41,7 @@
   --mobile-safe-bottom: env(safe-area-inset-bottom, 0px);
   --mobile-safe-left: env(safe-area-inset-left, 0px);
   display: grid;
-  grid-template-rows: minmax(0, 1fr) calc(max(79px, (100% - var(--mobile-safe-bottom)) * .24) + var(--mobile-safe-bottom));
+  grid-template-rows: minmax(0, 1fr) calc(max(95px, (100% - var(--mobile-safe-bottom)) * .24 + 16px) + var(--mobile-safe-bottom));
   gap: 1px;
   max-width: none;
   height: 100%;
@@ -170,7 +170,7 @@
 .touch-face {
   container-type: inline-size;
   display: grid;
-  grid-template-rows: clamp(27px, 8dvh, 38px) minmax(0, 1fr);
+  grid-template-rows: clamp(27px, 8dvh, 38px) minmax(0, 1fr) 13px;
   gap: 4px;
   min-width: 0;
   min-height: 0;
@@ -432,3 +432,27 @@
   #machine-info .sidebar { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   #machine-info .point-log { grid-column: 1 / -1; }
 }
+
+
+.touch-indicators {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: clamp(4px, 1.6cqw, 15px);
+  color: #e0e6eb;
+  font: 650 clamp(8px, 1.7cqw, 11px) var(--mono);
+  white-space: nowrap;
+}
+.touch-indicators span { display: inline-flex; align-items: center; gap: 3px; }
+.touch-indicators i {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #151a1f;
+  box-shadow: inset 0 0 0 1px #5d6772;
+}
+.touch-indicators .on { background: #a0ef75; box-shadow: 0 0 4px #9fe879; }
+.touch-indicators [data-lamp="probing"].on { background: #ffcf67; box-shadow: 0 0 4px #efc361; }
+.touch-indicators [data-lamp="error"].on { background: #ff635f; box-shadow: 0 0 4px #ff6257; }
+.touch-indicators output { color: #dfedff; min-width: 6ch; text-align: right; }
