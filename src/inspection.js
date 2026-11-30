@@ -1,4 +1,4 @@
-import { probingRate, workpiece } from './machine.js';
+import { probingRate } from './machine.js';
 import { formatInches } from './calibration.js';
 import { alignedPoint, alignmentFrame, defaultAlignment, savedAlignment } from './alignment.js';
 
@@ -8,11 +8,6 @@ export const heightTolerance = .05;
 export const defaultPlan = () => ({
   name: 'Untitled measurement plan', alignment: defaultAlignment(), clearance: 30,
   features: { point: false, plane: false }, checks: { height: false, variation: false },
-});
-
-export const practicePlan = () => ({
-  name: 'Reference block inspection', alignment: { ...defaultAlignment(), preset: true }, clearance: 30,
-  features: { point: true, plane: true }, checks: { height: true, variation: true },
 });
 
 export function savedPlan(data) {
@@ -29,12 +24,13 @@ export function savedPlan(data) {
 
 export function inspectionBlocker(machine, plan) {
   if (!plan.name.trim()) return 'Enter a measurement plan name.';
-  if (!alignmentFrame(plan.alignment, plan.features)) return 'Set the fixture base alignment first.';
+  if (!machine.part) return 'Place a part on the granite from the Part workshop.';
+  if (!alignmentFrame(plan.alignment, plan.features, machine.part)) return 'Set the part base alignment first.';
   if (!(plan.clearance >= clearanceLimits.min && plan.clearance <= clearanceLimits.max)) {
     return `Set clearance between ${formatInches(clearanceLimits.min)} and ${formatInches(clearanceLimits.max)} in.`;
   }
   if (!plan.features.point && !plan.features.plane) return 'Add a point or plane feature first.';
-  if (!machine.artifact) return 'Place the reference block on the granite.';
+
   if (!machine.drives || machine.stopped) return 'Enable the drives to run the plan.';
   if (machine.mode !== 'AUTO') return 'Set the controller to AUTO.';
   if (machine.plan) return 'Wait for current automatic travel to finish.';
@@ -42,18 +38,40 @@ export function inspectionBlocker(machine, plan) {
   if (machine.fault) return 'Clear the machine obstruction before measuring.';
   if (!machine.loaded) return 'Mount a stylus system first.';
   if (machine.speed === 0) return 'Increase the speed override above 0%.';
+  if (!inspectionTargets(plan.features, machine.part).length) return 'Select a measurable top point or use a part with a flat top for the plane.';
   return '';
 }
 
-export function inspectionTargets(features) {
-  const { width, depth } = workpiece;
-  const targets = [];
-  if (features.point) targets.push({ feature: 'Point', x: 0, y: 0 });
-  if (features.plane) {
-    for (const [dx, dy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
-      targets.push({ feature: 'Plane', x: dx * width * .20, y: dy * depth * .30 });
-    }
+const targetCache = new WeakMap();
+
+export function inspectionTargets(features, part) {
+  if (!part) return [];
+  let cache = targetCache.get(part);
+  if (!cache) { cache = new Map(); targetCache.set(part, cache); }
+  const key = (features.point ? 1 : 0) + (features.plane ? 2 : 0);
+  if (cache.has(key)) return cache.get(key);
+  const targets = [], chosen = new Set();
+  const candidates = [];
+  for (let row = -6; row <= 6; row++) for (let column = -6; column <= 6; column++) {
+    const x = part.x + column * part.width / 13, y = part.y + row * part.depth / 13;
+    const z = part.heightAt(x, y);
+    if (z != null && Math.abs(part.top - z) < .025) candidates.push({ x, y, z });
   }
+  function nearest(x, y, feature) {
+    let best, distance = Infinity;
+    for (const point of candidates) {
+      const d = Math.hypot(point.x - x, point.y - y);
+      if (d < distance && !chosen.has(point)) { distance = d; best = point; }
+    }
+    if (best) { targets.push({ ...best, feature }); chosen.add(best); }
+  }
+  if (features.point) nearest(part.x, part.y, 'Point');
+  if (features.plane) {
+    const mark = targets.length;
+    for (const [dx, dy] of [[-1,-1],[1,-1],[1,1],[-1,1]]) nearest(part.x + dx * part.width * .23, part.y + dy * part.depth * .23, 'Plane');
+    if (targets.length !== mark + 4) targets.length = 0;
+  }
+  cache.set(key, targets);
   return targets;
 }
 
@@ -63,25 +81,25 @@ export function runInspection(machine, plan) {
     machine.report(blocked);
     return null;
   }
-  const { x, y, top } = workpiece;
-  const targets = inspectionTargets(plan.features).map(point => ({ ...point, x: x + point.x, y: y + point.y }));
-  const frame = alignmentFrame(plan.alignment, plan.features);
+  const { x, y, top } = machine.part;
+  const targets = inspectionTargets(plan.features, machine.part);
+  const frame = alignmentFrame(plan.alignment, plan.features, machine.part);
   const zero = plan.alignment.zero;
   const nominalHeight = alignedPoint({ x, y, z: top }, frame, zero).z;
   const run = { state: 'running', name: plan.name, count: targets.length, samples: [], targets, nominalHeight, checks: { ...plan.checks } };
   const clearance = top + plan.clearance - machine.tipOffset;
-  const contact = top - machine.tipOffset;
   const steps = machine.clearanceSteps();
   steps.push(
-    { goal: { x: targets[0].x, y: targets[0].y }, label: 'Moving over the reference block' },
+    { goal: { x: targets[0].x, y: targets[0].y }, label: 'Moving over the part' },
     { goal: { z: clearance }, label: 'Setting inspection clearance' },
   );
   for (const [index, target] of targets.entries()) {
-    const { feature, ...xy } = target;
+    const { feature, x:tx, y:ty, z:tz } = target;
+    const xy = { x:tx, y:ty };
     steps.push(
       { goal: xy, label: `Positioning for sample ${index + 1}` },
-      { goal: { z: contact + 3 }, label: `Approaching sample ${index + 1}` },
-      { goal: { z: contact }, label: `Probing sample ${index + 1}`, rate: probingRate, contact: true, dwell: .2,
+      { goal: { z: tz - machine.tipOffset + 3 }, label: `Approaching sample ${index + 1}` },
+      { goal: { z: tz - machine.tipOffset }, label: `Probing sample ${index + 1}`, rate: probingRate, contact: true, dwell: .2,
         action: () => {
           const point = machine.tipPosition;
           run.samples.push({ ...alignedPoint(point, frame, zero), feature });
@@ -91,7 +109,7 @@ export function runInspection(machine, plan) {
     );
   }
   steps.at(-1).action = () => { run.state = 'complete'; };
-  machine.startPlan(steps, 'Reference block inspection complete.');
+  machine.startPlan(steps, 'Part inspection complete.');
   run.motion = machine.plan;
   return run;
 }

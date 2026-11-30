@@ -1,3 +1,4 @@
+import { disposePart } from './part-model.js';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
@@ -5,7 +6,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { createSoftwareView } from './software-view.js';
 import { referenceSphere } from './calibration.js';
-import { frame, ports, rack, rackCoverOpening, startingPosition, stylusLength, vastXT, workpiece, worldPosition } from './machine.js';
+import { frame, ports, rack, rackCoverOpening, startingPosition, stylusLength, vastXT, worldPosition } from './machine.js';
 
 const logo = `${import.meta.env.BASE_URL}zeiss.svg`;
 const metal = (color, metalness, roughness, extra = {}) =>
@@ -568,23 +569,6 @@ function buildReferenceSphere(scene, m, mark) {
   return { base, head, orient };
 }
 
-function buildArtifact(scene, m) {
-  const [x, , z] = worldPosition({ ...workpiece, z: 0 });
-  const item = group(scene, x, 0, z);
-  const { width, depth, top } = workpiece;
-  box(item, m.aluminum, width / 1000, top / 1000, depth / 1000, 0, top / 2000, 0, 0.007);
-  for (const dx of [-0.082, 0.082]) {
-    for (const dz of [-0.048, 0.048]) {
-      cylinder(item, m.steel, 0.021, 0.001, dx, top / 1000 + 0.0005, dz);
-      cylinder(item, m.black, 0.016, 0.001, dx, top / 1000 + 0.0011, dz);
-    }
-  }
-  const label = textMap('REFERENCE BLOCK', { width: 480, height: 86, color: '#424b56', font: '700 54px Arial' });
-  decal(item, label, 0.176, 0.022, 0, 0.035, depth / 2000 + 0.001);
-  return item;
-}
-
-// Merge each rigid assembly independently so moving axes keep their own transforms.
 function batchOpaque(root, moving = []) {
   root.updateWorldMatrix(true, true);
   const inverse = root.matrixWorld.clone().invert();
@@ -664,56 +648,57 @@ function buildWorkstation(scene, m) {
   texture.colorSpace = THREE.SRGBColorSpace;
   const screen = decal(monitor, texture, 0.580, 0.326, 0, 0.007, 0.020);
   screen.material.toneMapped = false;
-  function paint(plan, status, section) {
-    ctx.fillStyle = '#edf2f7'; ctx.fillRect(0, 0, 1024, 576);
-    ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, 1024, 92); ctx.fillRect(0, 163, 346, 366);
-    ctx.fillStyle = '#1f3953'; ctx.font = '700 37px system-ui'; ctx.fillText('Inspection workstation', 31, 48);
-    ctx.fillStyle = '#596f83'; ctx.font = '500 22px system-ui'; ctx.fillText('CALYPSO 2025 workflow trainer', 32, 78);
-    ctx.fillStyle = '#e2ebf3'; ctx.fillRect(0, 92, 1024, 71);
-    ctx.fillStyle = '#315a7a'; ctx.font = '650 21px system-ui';
-    for (const [index, name] of ['New', 'Open', 'Save', 'Practice', 'Point', 'Plane', 'Views', 'Run'].entries()) {
-      const x = 31 + index * 119;
-      ctx.strokeStyle = '#557b9a'; ctx.lineWidth = 2; ctx.strokeRect(x, 104, 18, 17);
-      ctx.fillText(name, x, 145);
+  function paint(snapshot) {
+    ctx.fillStyle = '#dce7f0';
+    ctx.fillRect(0,0,canvas.width,canvas.height);
+    if (snapshot) {
+      const scale = Math.min(canvas.width / snapshot.width, canvas.height / snapshot.height);
+      const w = snapshot.width * scale, h = snapshot.height * scale;
+      ctx.drawImage(snapshot, (canvas.width-w)/2,(canvas.height-h)/2,w,h);
+    } else {
+      ctx.fillStyle = '#244663';
+      ctx.font = '700 42px system-ui';
+      ctx.fillText('Inspection workstation', 48, 90);
+      ctx.fillStyle = '#526e84';
+      ctx.font = '500 23px system-ui';
+      ctx.fillText('Select the screen to open a program', 48, 139);
     }
-    for (const [index, name] of ['CMM', 'Measurement Plan', 'Characteristics', 'Features'].entries()) {
-      const y = 187 + index * 51;
-      if (section === name) { ctx.fillStyle = '#dcebf8'; ctx.fillRect(13, y, 319, 43); }
-      ctx.fillStyle = '#36516b'; ctx.font = '650 22px system-ui'; ctx.fillText(name, 28, y + 29);
-    }
-    ctx.fillStyle = '#233e59'; ctx.font = '650 24px system-ui'; ctx.fillText(plan, 25, 431, 300);
-    ctx.fillStyle = '#71869a'; ctx.font = '500 18px system-ui'; ctx.fillText('Reference block', 372, 199);
-    function face(color, points) {
-      ctx.beginPath();
-      ctx.moveTo(...points[0]);
-      for (const vertex of points.slice(1)) ctx.lineTo(...vertex);
-      ctx.closePath();
-      ctx.fillStyle = color; ctx.fill();
-      ctx.lineWidth = 2; ctx.strokeStyle = '#516e88'; ctx.stroke();
-    }
-    face('#7f9bb4', [[513, 350], [696, 411], [696, 464], [513, 403]]);
-    face('#6286a5', [[696, 411], [879, 327], [879, 379], [696, 464]]);
-    face('#bdd0df', [[513, 350], [696, 411], [879, 327], [696, 267]]);
-    ctx.fillStyle = '#456279';
-    for (const [x, y] of [[620, 342], [696, 307], [696, 374], [772, 339]]) {
-      ctx.beginPath(); ctx.ellipse(x, y, 16, 8, 0, 0, Math.PI * 2); ctx.fill();
-    }
-    ctx.fillStyle = '#f9fbfd'; ctx.fillRect(0, 529, 1024, 47);
-    ctx.fillStyle = '#265c4f'; ctx.font = '650 19px system-ui'; ctx.fillText(status, 25, 560, 620);
-    ctx.fillStyle = '#355b80'; ctx.fillText('Open workstation', 803, 560);
     texture.needsUpdate = true;
   }
-  paint('Untitled measurement plan', 'Machine ready · AUTO', 'Measurement Plan');
+  paint();
   return { desk, screen, paint };
 }
 
+function buildPartBench(scene, m) {
+  const bench = group(scene, -3.26, -0.704, 0.29);
+  const framePaint = metal(0x315167, .32, .43);
+  const laminate = metal(0x859ca9, .15, .55);
+  const top = box(bench, laminate, 1.02, .052, .66, 0, .766, 0, .012);
+  for (const x of [-.46,.46]) for (const z of [-.275,.275]) {
+    box(bench, framePaint, .052, .74, .052, x,.38,z,.006);
+    box(bench, m.rubber, .071,.014,.066,x,.015,z,.005);
+  }
+  box(bench, framePaint, .965,.073,.465,0,.719,-.05,.006);
+  box(bench, framePaint, .88,.038,.51,0,.278,-.032,.005);
+  box(bench, m.black, .21,.10,.29,.27,.349,-.054,.008);
+  const mat = metal(0x254e64,.05,.75);
+  const pad = box(bench,mat,.67,.009,.415,0,.797,.018,.008);
+  const grid = new THREE.GridHelper(.398,12,0x96bbc7,0x497288);
+  grid.position.set(.118,.802,.018);
+  bench.add(grid);
+  for (const x of [-.29,-.20]) cylinder(bench,m.steel,.025,.047,x,.825,-.082,24);
+  const label = decal(bench,textMap('PART WORKSHOP',{width:480,height:96,color:'#eef8ff',background:'#294960',font:'700 56px Arial'}),.49,.098,0,.877,-.254);
+  box(bench,framePaint,.51,.106,.018,0,.877,-.268,.006);
+  return { bench, target:top, pick:[top,pad,label] };
+}
+
 const views = {
-  iso: { eye: [2.64, 2.17, 4.26], target: [-0.46, 0.70, 0.058], zoom: 1.00 },
+  iso: { eye: [2.64, 2.17, 4.26], target: [-1.04, 0.67, 0.058], zoom: 0.98 },
   front: { eye: [0, 1.76, 5.3], target: [0, 0.75, 0.0], zoom: 1.00 },
   rack: { eye: [0.28, 1.19, 3.21], target: [0, 0.34, -0.62], zoom: 2.62 },
 };
 
-export function createScene(container, onWorkstation) {
+export function createScene(container, onWorkstation, onPartWorkshop) {
   const canvas = document.createElement('canvas');
   const options = { antialias: true, alpha: false, powerPreference: 'high-performance' };
   const context = canvas.getContext('webgl2', options);
@@ -788,12 +773,13 @@ export function createScene(container, onWorkstation) {
   const base = group(scene);
   buildBase(base, m);
   const workstation = buildWorkstation(scene, m);
+  const partBench = buildPartBench(scene, m);
   const moving = buildBridge(scene, m, mark);
   const updateCarrier = buildYCarrier(scene, m, Boolean(webGL));
   const adapter = buildAdapter(m, mark);
   if (webGL) batchOpaque(adapter);
   const { fixed: rackFrame, stations } = buildRack(scene, m, adapter);
-  const artifact = buildArtifact(scene, m);
+  const artifact = group(scene);
   const reference = buildReferenceSphere(scene, m, mark);
   const active = ports.map(port => {
     const tool = group(moving.stylus, 0, stylusLength / 1000, 0);
@@ -808,7 +794,7 @@ export function createScene(container, onWorkstation) {
     batchOpaque(moving.carriage, [moving.ram]);
     batchOpaque(moving.ram, [moving.stylus]);
     batchOpaque(rackFrame);
-    batchOpaque(artifact);
+
     batchOpaque(reference.base, [reference.head]);
     batchOpaque(reference.head);
     for (const { cover } of stations) batchOpaque(cover);
@@ -826,7 +812,7 @@ export function createScene(container, onWorkstation) {
     const { clientWidth: width, clientHeight: height } = container;
     if (!width || !height) return;
     const ratio = width / height;
-    const halfHeight = Math.max(1.62, (selectedView === 'iso' ? 1.87 : 1.25) / ratio);
+    const halfHeight = Math.max(1.62, (selectedView === 'iso' ? 2.36 : 1.25) / ratio);
     camera.top = halfHeight;
     camera.bottom = -halfHeight;
     camera.left = -halfHeight * ratio;
@@ -905,6 +891,14 @@ export function createScene(container, onWorkstation) {
     moveCamera({ center, eye: center.clone().addScaledVector(facing, 2.3), zoom }, done);
     return true;
   }
+  function openPartWorkshop(done) {
+    if (returnPose) return false;
+    returnPose = pose();
+    const center = partBench.target.getWorldPosition(new THREE.Vector3()).add(new THREE.Vector3(0,.015,0));
+    const zoom = Math.min(camera.top * 2 / .65, camera.right * 2 / 1.1) * .9;
+    moveCamera({ center, eye:center.clone().add(new THREE.Vector3(.10,1.0,1.45)), zoom }, done);
+    return true;
+  }
   function closeWorkstation() {
     if (!returnPose) return;
     if (selectedView === 'probe') {
@@ -968,6 +962,14 @@ export function createScene(container, onWorkstation) {
         return;
       }
     }
+    if (onPartWorkshop && pointRay(tap.x, tap.y)) {
+      const hit = focusRay.intersectObjects(partBench.pick,false)[0];
+      if (hit && !focusRay.intersectObjects(opaqueParts(), false).some(part => part.distance < hit.distance - .002)) {
+        firstTap = null;
+        onPartWorkshop();
+        return;
+      }
+    }
     if (event.pointerType !== 'touch') return;
     if (firstTap && tap.time - firstTap.time < 330 && Math.hypot(tap.x - firstTap.x, tap.y - firstTap.y) < 25) {
       firstTap = null;
@@ -994,13 +996,14 @@ export function createScene(container, onWorkstation) {
   return {
     setView,
     openWorkstation,
+    openPartWorkshop,
     closeWorkstation,
     paintWorkstation(...state) {
       workstation.paint(...state);
       dirty = true;
     },
     render(machine, now) {
-      const { loaded, manualTool, artifact: hasArtifact, dock } = machine;
+      const { loaded, manualTool, part, dock } = machine;
       if (lastSphereNumber !== machine.sphereNumber) {
         reference.orient(machine.referenceSphere);
         lastSphereNumber = machine.sphereNumber;
@@ -1044,9 +1047,15 @@ export function createScene(container, onWorkstation) {
         lastOffset = transfer?.offset;
         dirty = shadowPending = true;
       }
-      if (lastArtifact !== hasArtifact) {
-        artifact.visible = hasArtifact;
-        lastArtifact = hasArtifact;
+      if (lastArtifact !== part) {
+        artifact.clear();
+        if (lastArtifact) disposePart(lastArtifact.group);
+        if (part) {
+          artifact.position.set(...worldPosition({x:part.x,y:part.y,z:0}));
+          artifact.scale.setScalar(.001);
+          artifact.add(part.group.clone(true));
+        }
+        lastArtifact = part;
         dirty = shadowPending = true;
       }
       const opening = dock ? rackCoverOpening(y) : 0;

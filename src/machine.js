@@ -33,7 +33,6 @@ export const ports = [
 
 export const stylusLabel = stylus => `${stylus.name} · Ø${stylus.diameter} mm`;
 
-export const workpiece = { x: 450, y: 655, width: 280, depth: 190, top: 82 };
 export const startingPosition = { x: 450, y: 655, z: 530 };
 const referencePosition = { x: 0, y: 0, z: 800 };
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
@@ -71,7 +70,26 @@ export class Machine {
   loaded = 1;
   manualTool = null;
   mountedStylus = 1;
-  artifact = true;
+  part = null;
+
+  installPart(part) {
+    if (this.plan || this.qualification?.state === 'manual') return this.report('Finish machine motion before moving the part.');
+    if (part) {
+      const { x, y, width, depth, top } = part;
+      if (x - width / 2 < 15 || x + width / 2 > travel.x - 15 || y - depth / 2 < 15 ||
+          y + depth / 2 > travel.y - 15 || top > 590) return this.report('Keep the entire part inside the usable granite and below the probe clearance.');
+      const { pivot, baseRadius } = this.referenceSphere;
+      if (Math.hypot(Math.max(0, Math.abs(x - pivot.x) - width / 2),
+        Math.max(0, Math.abs(y - pivot.y) - depth / 2)) < baseRadius + 85) {
+        return this.report('Move the part clear of the reference sphere.');
+      }
+      const height = part.heightAt(this.tipPosition.x, this.tipPosition.y);
+      if (height !== null && this.tipPosition.z < height + 25) return this.report('Raise the probe before placing the part beneath it.');
+    }
+    this.part = part;
+    this.report(part ? `${part.design.name} placed on the granite.` : 'The granite is clear.');
+    return true;
+  }
   points = [];
   plan = null;
   dock = null;
@@ -384,7 +402,7 @@ export class Machine {
     const steps = [];
     if (this.dock) steps.push(...this.socketExitSteps(Boolean(this.loaded)));
     steps.push({
-      goal: { z: Math.max(rack.safe, this.dock ? rack.safe : this.position.z) },
+      goal: { z: Math.max(rack.safe, (this.part?.top ?? 0) + 85, this.dock ? rack.safe : this.position.z) },
       label: 'Raising to clearance height',
     });
     return steps;
@@ -398,7 +416,7 @@ export class Machine {
     steps.push(
       { goal: { y: rack.approach }, label: loaded ? 'Sliding adapter out of socket' : 'Withdrawing the empty receiver',
         rate: 130, rackSlide: true, action: () => { this.dock = null; } },
-      { goal: { z: rack.safe }, label: 'Returning to clearance height', rate: 202 },
+      { goal: { z: Math.max(rack.safe, (this.part?.top ?? 0) + 85) }, label: 'Returning to clearance height', rate: 202 },
     );
     return steps;
   }
@@ -592,15 +610,14 @@ export class Machine {
         return;
       }
     }
-    const inWorkpiece = stylus && this.artifact &&
-      Math.abs(next.x - workpiece.x) <= workpiece.width / 2 &&
-      Math.abs(next.y - workpiece.y) <= workpiece.depth / 2;
-    if (inWorkpiece && next.z + tipOffset < workpiece.top) {
-      if (this.position.z + tipOffset >= workpiece.top) {
-        this.position = { ...next, z: workpiece.top - tipOffset };
+    const partHeight = stylus ? this.part?.heightAt(next.x, next.y) : null;
+    if (partHeight != null && next.z + tipOffset < partHeight) {
+      const previousHeight = this.part.heightAt(this.position.x, this.position.y);
+      if (next.x === this.position.x && next.y === this.position.y && this.position.z + tipOffset >= partHeight - .001) {
+        this.position = { ...next, z: partHeight - tipOffset };
         if (!this.touching) this.report('Stylus contact. Press M-Point to accept the point.');
         this.touching = true;
-      } else {
+      } else if (previousHeight == null || this.position.z + tipOffset >= previousHeight - .001) {
         this.fault = 'Workpiece obstruction';
         this.report('Workpiece obstruction. Select SLOW and jog away.');
       }

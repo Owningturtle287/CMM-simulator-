@@ -1,6 +1,8 @@
+import html2canvas from 'html2canvas';
+import { programFilesLayout, setupProgramFiles } from './program-files.js';
 import { axes, ports, stylusLabel } from './machine.js';
 import { icon } from './icons.js';
-import { clearanceLimits, defaultPlan, heightTolerance, inspectionBlocker, inspectionResults, practicePlan, runInspection, savedPlan } from './inspection.js';
+import { clearanceLimits, defaultPlan, heightTolerance, inspectionBlocker, inspectionResults, runInspection } from './inspection.js';
 import { createInspectionView } from './inspection-view.js';
 import { formatInches, millimetersPerInch } from './calibration.js';
 import { alignmentFrame } from './alignment.js';
@@ -13,7 +15,7 @@ const sections = {
 const featureNames = { point: 'Top point', plane: 'Top plane' };
 const checkNames = { height: 'Top height', variation: 'Sample Z range' };
 const cameraNames = { iso: 'Isometric', top: 'Top', front: 'Front' };
-const storageKey = 'accura.inspection.plan';
+
 
 function tool(action, glyph, label, title = label, extra = '') {
   return `<button type="button" class="ribbon-tool" data-inspection-action="${action}" title="${title}" aria-label="${title}" ${extra}>${icon(glyph)}<span>${label}</span></button>`;
@@ -57,7 +59,7 @@ export function workstationLayout() {
       <div class="workstation-ribbon" aria-label="Inspection tools">
         <div class="ribbon-group" role="group" aria-label="Plan tools"><div>
           ${tool('new', 'document', 'New', 'New plan')}${tool('open', 'folder', 'Open', 'Open saved plan')}
-          ${tool('save', 'save', 'Save', 'Save plan')}${tool('practice', 'cube', 'Practice', 'Load practice plan')}
+          ${tool('save', 'save', 'Save', 'Save plan')}${tool('files', 'folder', 'Files', 'Manage program files')}
         </div><span aria-hidden="true">Plan</span></div>
         <div class="ribbon-group" role="group" aria-label="Definition tools"><div>
           ${tool('point', 'target', 'Point', 'Define top point')}${tool('plane', 'plane', 'Plane', 'Define top plane')}
@@ -138,11 +140,11 @@ export function workstationLayout() {
                 row('plane', 'plane', featureNames.plane, '<small>4 touches</small>') +
                 '<li id="inspection-no-features" class="tree-empty">Add a point or plane from the ribbon.</li>')}
               <div class="node-properties" data-inspection-properties="point" hidden>
-                <h3>Top point</h3><p>One touch at the center of the block.</p>
+                <h3>Top point</h3><p>One touch near the center of the placed part’s top.</p>
                 <button type="button" class="inspection-inline" data-inspection-action="remove-point">Remove feature</button>
               </div>
               <div class="node-properties" data-inspection-properties="plane" hidden>
-                <h3>Top plane</h3><p>Four touches in an inset rectangle.</p>
+                <h3>Top plane</h3><p>Four touches across a flat top surface.</p>
                 <button type="button" class="inspection-inline" data-inspection-action="remove-plane">Remove feature</button>
               </div>
             </section>
@@ -151,7 +153,7 @@ export function workstationLayout() {
         <section class="inspection-viewport" aria-label="3D inspection workspace">
           <div id="inspection-model">
             <p id="inspection-view-error" hidden>3D preview unavailable. Plan tools are available.</p>
-            <div class="inspection-view-label"><b>Reference block</b><span id="inspection-view-name">Isometric · Fixture frame</span></div>
+            <div class="inspection-view-label"><b id="inspection-part-name">No part on granite</b><span id="inspection-view-name">Isometric · Fixture frame</span></div>
             <button type="button" class="inspection-clearance-toggle" data-inspection-action="show-clearance" aria-pressed="false">${icon('plane')}<span>Clearance</span></button>
             <div class="inspection-view-key" aria-label="Axis colors"><span>X</span><span>Y</span><span>Z</span></div>
             <div class="inspection-point-key" aria-hidden="true"><span>Planned touches</span><span>Measured</span></div>
@@ -179,17 +181,18 @@ export function workstationLayout() {
     <dl class="cmm-settings-status">
       <div><dt>Drives</dt><dd id="inspection-drives"></dd></div>
       <div><dt>Operating mode</dt><dd id="inspection-mode"></dd></div>
-      <div><dt>Reference block</dt><dd id="inspection-fixture"></dd></div>
+      <div><dt>Workpiece</dt><dd id="inspection-fixture"></dd></div>
     </dl>
     <div class="cmm-settings-speed">
       <label for="cmm-speed-control">Speed override</label><output id="inspection-speed" for="cmm-speed-control">35%</output>
       <input id="cmm-speed-control" type="range" data-speed min="0" max="100" value="35">
     </div>
   </dialog>
-  ${baseAlignmentLayout()}`;
+  ${baseAlignmentLayout()}
+  ${programFilesLayout()}`;
 }
 
-export function setupWorkstation(machine, close, releaseInputs) {
+export function setupWorkstation(machine, close, releaseInputs, paint) {
   const dialog = document.querySelector('#inspection-workstation');
   const query = selector => dialog.querySelector(selector);
   const all = selector => [...dialog.querySelectorAll(selector)];
@@ -210,7 +213,7 @@ export function setupWorkstation(machine, close, releaseInputs) {
     plan.alignment = alignment;
     notice = feedback;
     syncPlan();
-  }, () => dialog.close());
+  }, () => leave());
   const clearance = query('#inspection-clearance');
   const message = query('#inspection-message');
   const resultPanel = query('#inspection-results');
@@ -220,8 +223,39 @@ export function setupWorkstation(machine, close, releaseInputs) {
   const editor = query('.workstation-editor');
   const planLamps = Object.fromEntries(['alignment', 'clearance', 'temperature'].map(id => [id, query(`#inspection-plan-${id}-lamp`)]));
   let plan = defaultPlan(), run, pane = 'plan', selected = '', notice = '';
-  let view, showClearance = false, reportKey, screenKey, viewKey, saved;
-  try { saved = savedPlan(JSON.parse(localStorage.getItem(storageKey))); } catch {}
+  let view, showClearance = false, reportKey, viewKey, lastPart, programId = '', leaving;
+  const files = setupProgramFiles((next,id)=>replacePlan(next,'Program opened.',id), ()=>({plan,id:programId}), (id,name)=>{
+    programId=id;plan.name=name;planInput.value=name;notice='Program saved.';syncPlan();
+  });
+
+  async function captureScreen() {
+    const rect=dialog.getBoundingClientRect();
+    if (!rect.width) return;
+    const picture=view?.snapshot();
+    const screenshot=await html2canvas(query('.workstation-shell'),{
+      scale:Math.min(1,1024/rect.width), backgroundColor:'#f8fafc', logging:false,
+      onclone(doc) {
+        if (!picture) return;
+        const canvas=doc.querySelector('#inspection-model canvas');
+        if (!canvas) return;
+        const copy=doc.createElement('canvas');
+        copy.width=picture.width;copy.height=picture.height;
+        copy.getContext('2d').drawImage(picture,0,0);canvas.replaceWith(copy);
+      }
+    });
+    if (screenshot.width && screenshot.height) paint(screenshot);
+  }
+
+  function leave() {
+    if (!dialog.open) return Promise.resolve();
+    if (leaving) return leaving;
+    const captured=captureScreen().catch(()=>{});
+    leaving=Promise.race([captured,new Promise(resolve=>setTimeout(resolve,360))]).then(()=>{
+      dialog.close();
+      leaving=null;
+    });
+    return leaving;
+  }
 
   function text(node, value) {
     if (node.textContent !== value) node.textContent = value;
@@ -234,7 +268,7 @@ export function setupWorkstation(machine, close, releaseInputs) {
   function updateSettingsReadout() {
     text(settingsReadout.drives, machine.stopped ? 'E-stop latched' : machine.drives ? 'Enabled' : 'Disabled');
     text(settingsReadout.mode, machine.mode);
-    text(settingsReadout.fixture, machine.artifact ? 'On granite' : 'Removed');
+    text(settingsReadout.fixture, machine.part?.design.name ?? 'Granite clear');
     text(settingsReadout.speed, `${machine.speed}%`);
   }
 
@@ -274,7 +308,7 @@ export function setupWorkstation(machine, close, releaseInputs) {
     text(query('#inspection-check-count'), String(checks));
     query('#inspection-no-features').hidden = Boolean(features);
     query('#inspection-no-checks').hidden = Boolean(checks);
-    const aligned = Boolean(alignmentFrame(plan.alignment, plan.features));
+    const aligned = Boolean(alignmentFrame(plan.alignment, plan.features, machine.part));
     text(query('#inspection-align-state'), aligned ? plan.alignment.name || plan.name.trim() || 'Base alignment' : 'Unset');
     text(query('#inspection-strategy-state'), [
       plan.features.point ? 'Top point · 1 touch' : '',
@@ -289,9 +323,10 @@ export function setupWorkstation(machine, close, releaseInputs) {
     lamp(query('#inspection-tab-lamp-checks'), checks ? 'ready' : 'off');
   }
 
-  function replacePlan(next, feedback) {
+  function replacePlan(next, feedback, id = '') {
     if (run?.state === 'running') return;
     plan = next;
+    programId = id;
     run = null;
     notice = feedback;
     planInput.value = plan.name;
@@ -308,13 +343,7 @@ export function setupWorkstation(machine, close, releaseInputs) {
       (plan.name.trim() ? clearance : planInput).focus();
       return;
     }
-    try {
-      localStorage.setItem(storageKey, JSON.stringify(plan));
-      saved = savedPlan(plan);
-      notice = 'Plan saved on this device.';
-    } catch {
-      notice = 'This browser could not save the plan.';
-    }
+    files.open('save');
   }
 
   function define(kind, id, enabled) {
@@ -352,8 +381,8 @@ export function setupWorkstation(machine, close, releaseInputs) {
 
   const actions = {
     new: () => replacePlan(defaultPlan(), 'New plan created.'),
-    practice: () => replacePlan(practicePlan(), 'Practice plan loaded. Select Run to measure it.'),
-    open: () => { if (saved) replacePlan(savedPlan(saved), 'Saved plan opened.'); },
+    open: () => files.open('open'),
+    files: () => files.open('manage'),
     save,
     point: () => define('features', 'point', true),
     plane: () => define('features', 'plane', true),
@@ -413,7 +442,8 @@ export function setupWorkstation(machine, close, releaseInputs) {
   clearance.addEventListener('change', () => {
     if (Number.isFinite(plan.clearance)) clearance.value = formatInches(plan.clearance);
   });
-  query('#workstation-close').addEventListener('click', () => dialog.close());
+  query('#workstation-close').addEventListener('click', leave);
+  dialog.addEventListener('cancel', event => { event.preventDefault(); leave(); });
   query('#open-cmm-settings').addEventListener('click', () => {
     releaseInputs();
     updateSettingsReadout();
@@ -437,7 +467,7 @@ export function setupWorkstation(machine, close, releaseInputs) {
     if (run?.state === 'complete' || run?.state === 'stopped') showResults(true);
   }
 
-  const editButtons = all('[data-inspection-action]').filter(btn => ['new', 'practice', 'save', 'open', 'point', 'plane',
+  const editButtons = all('[data-inspection-action]').filter(btn => ['new', 'files', 'save', 'open', 'point', 'plane',
     'height', 'variation', 'remove-point', 'remove-plane', 'remove-height', 'remove-variation'].includes(btn.dataset.inspectionAction));
   let viewUnavailable = false;
   return {
@@ -454,19 +484,19 @@ export function setupWorkstation(machine, close, releaseInputs) {
         console.warn('Unable to open the inspection model', error);
       }
     },
-    fixtureRemoved() { if (run?.state === 'running' && machine.plan === run.motion) machine.abort(); },
-    update(paint) {
+    close: leave,
+    update() {
       if (run?.state === 'running' && machine.plan !== run.motion) run.state = 'stopped';
       const running = run?.state === 'running';
       const status = machine.stopped ? 'E-stop latched' : machine.fault ? 'Obstruction' :
         machine.plan ? machine.speed ? 'Automatic travel' : 'Speed override at 0%' : machine.drives ? `Machine ready · ${machine.mode}` : 'Drives disabled';
-      const screen = [plan.name, status, sections[pane][0]];
-      const key = screen.join('\n');
-      if (screenKey !== key) {
-        paint?.(...screen);
-        screenKey = key;
-      }
       if (!dialog.open) return;
+      if (machine.part !== lastPart) {
+        lastPart=machine.part;
+        syncPlan();
+        text(query('#inspection-part-name'),machine.part?.design.name ?? 'No part on granite');
+        viewKey=undefined;
+      }
       const blocker = inspectionBlocker(machine, plan);
       text(machineState, status);
       const state = machine.stopped || machine.fault ? 'fault' : machine.plan ? 'motion' : machine.drives ? 'ready' : 'off';
@@ -485,11 +515,11 @@ export function setupWorkstation(machine, close, releaseInputs) {
       planInput.disabled = nodes.alignment.disabled = clearance.disabled = running;
       for (const btn of editButtons) {
         const action = btn.dataset.inspectionAction;
-        btn.disabled = running || (action === 'open' && !saved) ||
+        btn.disabled = running ||
           (action === 'height' && !plan.features.point && !plan.features.plane) || (action === 'variation' && !plan.features.plane);
       }
       updateReport();
-      const modelKey = [machine.artifact, showClearance, plan.clearance, plan.features.point, plan.features.plane, selected,
+      const modelKey = [showClearance, plan.clearance, plan.features.point, plan.features.plane, selected,
         reportKey, running ? [tip.x, tip.y, tip.z].join(',') : ''].join(':');
       if (view && modelKey !== viewKey) {
         view.update({ plan, selected, run, showClearance, machine });

@@ -10,8 +10,6 @@ export function setupMobileMode(releaseInputs) {
   const infoBody = document.querySelector('#machine-info-content');
   const sidebar = document.querySelector('.sidebar');
   const workbench = document.querySelector('.workbench');
-  const artifact = document.querySelector('.artifact-option');
-  const footer = document.querySelector('.workspace footer');
   const tabs = [...document.querySelectorAll('[data-touch-tab]')];
   const lcd = document.querySelector('#mobile-lcd');
   const preference = 'accura.mobile-mode';
@@ -31,13 +29,12 @@ export function setupMobileMode(releaseInputs) {
     root.toggleAttribute('data-mobile-layout', active);
     if (active) {
       touchUtilities.append(actions);
-      infoBody.append(sidebar, artifact);
+      infoBody.append(sidebar);
       window.scrollTo(0, 0);
     } else {
       if (info.open) info.close();
       header.append(actions);
       workbench.append(sidebar);
-      footer.append(artifact);
     }
     if (restoreToggleFocus) toggle.focus({ preventScroll: true });
   }

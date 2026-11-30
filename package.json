@@ -10,7 +10,9 @@
     "test": "node --test"
   },
   "dependencies": {
-    "three": "0.183.2"
+    "html2canvas": "^1.4.1",
+    "three": "0.183.2",
+    "three-bvh-csg": "^0.0.19"
   },
   "devDependencies": {
     "vite": "7.3.1"

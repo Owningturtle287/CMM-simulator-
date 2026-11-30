@@ -35,8 +35,8 @@ export function baseAlignmentLayout() {
           </div>
         </div>
         <div class="base-alignment-options" id="base-special-options" hidden>
-          <button type="button" id="base-fixture">${icon('cube')} Use reference block frame</button>
-          <p>XY zero at the block center. Z zero at the granite.</p>
+          <button type="button" id="base-fixture">${icon('cube')} Use placed part frame</button>
+          <p>XY zero at the part center. Z zero at the granite.</p>
         </div>
         <label class="base-alignment-options" id="base-comment-area" hidden>Alignment comment
           <textarea id="base-comment" rows="2" maxlength="640"></textarea>
@@ -70,7 +70,7 @@ export function setupBaseAlignment(machine, apply, viewMachine) {
   const preferences = ['manual', 'automatic', 'zero'];
   const status = get('alignment-status');
   const execute = get('execute').querySelector('span');
-  const instruction = 'Record two M-Points on the block top. Touch the origin first, then a point along +X. Reopen Base Alignment to apply them.';
+  const instruction = 'Record two M-Points on the part top. Touch the origin first, then a point along +X. Reopen Base Alignment to apply them.';
   let plan, draft, capture;
 
   function populate() {
@@ -85,14 +85,14 @@ export function setupBaseAlignment(machine, apply, viewMachine) {
   function feedback(message = '') {
     execute.textContent = capture ? 'Apply recorded touches' : 'Execute Manual Run Now';
     get('automatic').disabled = draft.manual;
-    const ready = alignmentFrame({ ...draft, automatic: true }, plan.features);
+    const ready = alignmentFrame({ ...draft, automatic: true }, plan.features, machine.part);
     status.textContent = message || (capture ? instruction : ready
-      ? draft.manual ? 'Recorded alignment ready' : draft.preset ? 'Reference block frame selected' : 'Datum assignment ready'
-      : 'Choose datum references or open Special for the reference block frame.');
+      ? draft.manual ? 'Recorded alignment ready' : draft.preset ? 'Placed part frame selected' : 'Datum assignment ready'
+      : 'Choose datum references or open Special for the placed part frame.');
   }
 
   function finish(message) {
-    if (!draft.manual) draft.measured = alignmentFrame({ ...draft, automatic: true }, plan.features);
+    if (!draft.manual) draft.measured = alignmentFrame({ ...draft, automatic: true }, plan.features, machine.part);
     apply(savedAlignment(draft), message);
     capture = null;
     dialog.close();
@@ -147,8 +147,8 @@ export function setupBaseAlignment(machine, apply, viewMachine) {
   });
 
   get('execute').addEventListener('click', () => {
-    if (machine.plan || machine.qualification?.state === 'manual' || !machine.artifact || !machine.drives || machine.stopped || !machine.loaded) {
-      feedback('Place the reference block, enable the drives and mount a stylus. Finish any active motion or qualification.');
+    if (machine.plan || machine.qualification?.state === 'manual' || !machine.part || !machine.drives || machine.stopped || !machine.loaded) {
+      feedback('Place a part, enable the drives and mount a stylus. Finish any active motion or qualification.');
       return;
     }
     if (!capture) {
@@ -162,9 +162,9 @@ export function setupBaseAlignment(machine, apply, viewMachine) {
       return;
     }
     const points = machine.points.filter(point => !capture.previousPoints.has(point)).reverse();
-    const measured = manualAlignmentFromPoints(points);
+    const measured = manualAlignmentFromPoints(points, machine.part);
     if (!measured) {
-      feedback('Two distinct measurement touches on the block top are required. Use View machine to record the touches.');
+      feedback('Two distinct measurement touches on the part top are required. Use View machine to record the touches.');
       return;
     }
     draft.measured = measured;

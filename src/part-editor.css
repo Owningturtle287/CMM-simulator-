@@ -1,0 +1,213 @@
+#part-editor {
+  width: min(1120px, calc(100% - 24px));
+  height: min(700px, calc(100dvh - 24px));
+  max-width: none;
+  max-height: none;
+  padding: 0;
+  background: #f7fafc;
+  color: #20374f;
+  border: 1px solid #adbfcc;
+  border-radius: 12px;
+  overflow: hidden;
+}
+#part-editor::backdrop {
+  background: #22394b65;
+}
+.part-shell {
+  display: grid;
+  grid-template-rows: auto auto minmax(0, 1fr) auto;
+  height: 100%;
+}
+.part-header,
+.part-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 12px;
+  border-bottom: 1px solid #c8d6e0;
+}
+.part-header {
+  justify-content: space-between;
+  background: white;
+}
+.part-header h2 {
+  font-size: 18px;
+}
+.part-header small {
+  color: #537086;
+}
+.part-toolbar {
+  align-items: end;
+  background: #eaf2f7;
+  overflow-x: auto;
+}
+#part-editor button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 4px 8px;
+  min-height: 30px;
+  white-space: nowrap;
+  border: 1px solid #b6c9d8;
+  border-radius: 5px;
+  background: white;
+  color: #245171;
+  font-size: 12px;
+  font-weight: 700;
+}
+#part-editor button:hover,
+#part-editor button[aria-pressed='true'] {
+  background: #dcecf8;
+  border-color: #9bbdd3;
+}
+#part-editor button:disabled {
+  opacity: 0.5;
+}
+.part-toolbar label {
+  min-width: 130px;
+}
+.part-toolbar select {
+  max-width: 210px;
+}
+#part-editor label {
+  display: grid;
+  gap: 3px;
+  font-size: 11px;
+  font-weight: 700;
+  color: #39566b;
+}
+#part-editor :is(input:not([type='checkbox']), select) {
+  width: 100%;
+  min-width: 0;
+  min-height: 30px;
+  padding: 3px 5px;
+  border: 1px solid #b9ccdb;
+  border-radius: 5px;
+  background: #fff;
+  color: #213e54;
+  font: 500 16px system-ui;
+}
+.part-content {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(255px, 33%);
+  min-height: 0;
+}
+.part-viewport {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  background: #dce7ee;
+  overflow: hidden;
+}
+.part-viewport canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+  cursor: grab;
+}
+.part-viewport canvas:active {
+  cursor: grabbing;
+}
+.part-view-hint,
+#part-fit {
+  position: absolute;
+  z-index: 1;
+  bottom: 8px;
+}
+.part-view-hint {
+  left: 8px;
+  background: #f5fbffe8;
+  padding: 5px 8px;
+  border-radius: 5px;
+  color: #36546b;
+  font-size: 11px;
+  pointer-events: none;
+}
+#part-fit {
+  right: 8px;
+}
+.part-panel {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  min-height: 0;
+  border-left: 1px solid #beced8;
+}
+.part-tabs {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 3px;
+  padding: 6px;
+  background: #eaf2f7;
+}
+.part-controls {
+  overflow: auto;
+  padding: 9px;
+}
+.part-selection,
+.part-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+}
+.part-controls h3 {
+  margin: 10px 0 7px;
+  font-size: 14px;
+}
+.part-controls form {
+  display: grid;
+  gap: 7px;
+  margin-top: 6px;
+}
+#part-editor .part-check {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.part-check input {
+  accent-color: #257eab;
+}
+#part-status {
+  min-height: 22px;
+  margin: 0;
+  padding: 5px 10px;
+  border-top: 1px solid #c8d6e0;
+  background: white;
+  font-size: 11px;
+  color: #2d516b;
+}
+@media (max-height: 460px) {
+  #part-editor {
+    position: fixed;
+    inset: max(5px, env(safe-area-inset-top)) max(5px, env(safe-area-inset-right))
+      max(5px, env(safe-area-inset-bottom)) max(5px, env(safe-area-inset-left));
+    margin: 0;
+    width: auto;
+    height: auto;
+  }
+  .part-header,
+  .part-toolbar {
+    padding: 4px 6px;
+  }
+  .part-header h2 {
+    font-size: 14px;
+  }
+  .part-header small {
+    font-size: 10px;
+  }
+  .part-controls {
+    padding: 5px;
+  }
+}
+@media (max-width: 530px) and (orientation: portrait) {
+  .part-content {
+    grid-template-columns: 1fr;
+    grid-template-rows: minmax(140px, 46%) minmax(0, 1fr);
+  }
+  .part-panel {
+    border-left: 0;
+    border-top: 1px solid #beced8;
+  }
+}

@@ -57,9 +57,10 @@ export function createMachineAudio(context) {
     return { frequency: filter.frequency, level: output.gain };
   }
 
-  const x = motor(76);
-  const y = motor(54);
-  const air = noiseLoop(1130, 1.15, 0, { low: 760, high: 1800 });
+  const x = motor(65);
+  const y = motor(65);
+  const air = noiseLoop(1110, 2.4, 0, { low: 760, high: 1550 });
+  const tube = noiseLoop(1780, 3.1, .73, { low: 1260, high: 1960 });
   const slide = noiseLoop(430, 1.45, 1.4, { low: 240, high: 780 });
   const targets = new Map();
 
@@ -75,12 +76,17 @@ export function createMachineAudio(context) {
       const ySpeed = mixLevel(velocity.y, maxRate);
       const airSpeed = mixLevel(velocity.z, maxRate);
       const slideSpeed = mixLevel(rackSpeed, 100);
-      ease(x.frequency, 76 + xSpeed * 119);
-      ease(y.frequency, 54 + ySpeed * 97);
-      ease(x.level, 0.059 * Math.sqrt(xSpeed));
-      ease(y.level, 0.075 * Math.sqrt(ySpeed) * (1 - 0.54 * slideSpeed));
-      if (airSpeed) ease(air.frequency, (velocity.z < 0 ? 1050 : 1200) + airSpeed * 110, 0.05);
-      ease(air.level, 0.07 * airSpeed ** 0.72, airSpeed ? 0.07 : 0.006);
+      ease(x.frequency, 65 + xSpeed * 103);
+      ease(y.frequency, 65 + ySpeed * 103);
+      ease(x.level, 0.067 * Math.sqrt(xSpeed));
+      ease(y.level, 0.067 * Math.sqrt(ySpeed) * (1 - 0.54 * slideSpeed));
+      if (airSpeed) {
+        const flow = (velocity.z < 0 ? 1030 : 1110) + airSpeed * 135;
+        ease(air.frequency, flow, 0.05);
+        ease(tube.frequency, flow * 1.54, 0.06);
+      }
+      ease(air.level, 0.065 * airSpeed ** .72, airSpeed ? .055 : .006);
+      ease(tube.level, 0.029 * airSpeed ** .8, airSpeed ? .055 : .006);
       if (slideSpeed) ease(slide.frequency, 395 + slideSpeed * 165, 0.022);
       ease(slide.level, 0.063 * slideSpeed ** 0.65, slideSpeed ? 0.026 : 0.009);
     },

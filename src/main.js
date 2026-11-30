@@ -1,3 +1,5 @@
+import './part-editor.css';
+import { setupPartEditor } from './part-editor.js';
 import './style.css';
 import './mobile-mode.css';
 import './workstation.css';
@@ -52,11 +54,11 @@ const elements = {
 
 let scene;
 let openingWorkstation = false;
-const workstation = setupWorkstation(machine, () => scene?.closeWorkstation(), releaseInputs);
+const workstation = setupWorkstation(machine, () => scene?.closeWorkstation(), releaseInputs, snapshot => scene?.paintWorkstation(snapshot));
+const partEditor = setupPartEditor(machine, () => scene?.closeWorkstation());
 const qualification = setupQualification(machine, openStylusPicker,
   focusProbe => {
-    $('#inspection-workstation').close();
-    if (focusProbe) setView('probe');
+    workstation.close().then(() => { if (focusProbe) setView('probe'); });
   }, releaseInputs);
 function openWorkstation() {
   if (openingWorkstation) return;
@@ -68,9 +70,17 @@ function openWorkstation() {
   };
   if (!scene?.openWorkstation(open)) open();
 }
+function openPartWorkshop() {
+  if (openingWorkstation) return;
+  releaseInputs();
+  openingWorkstation = true;
+  const open = () => { openingWorkstation=false; partEditor.open(); };
+  if (!scene?.openPartWorkshop(open)) open();
+}
 $('[data-workstation]').addEventListener('click', openWorkstation);
+$('[data-part-workshop]').addEventListener('click', openPartWorkshop);
 try {
-  scene = createScene($('#viewport'), openWorkstation);
+  scene = createScene($('#viewport'), openWorkstation, openPartWorkshop);
 } catch (error) {
   $('#scene-error').hidden = false;
   console.error('Unable to start the 3D preview', error);
@@ -213,12 +223,6 @@ select.addEventListener('change', () => {
   updateUI();
 });
 $('[data-close-stylus]').addEventListener('click', () => stylusDialog.close());
-$('#artifact').addEventListener('change', event => {
-  machine.artifact = event.target.checked;
-  if (!machine.artifact) workstation.fixtureRemoved();
-  machine.report(machine.artifact ? 'Reference block placed on the granite.' : 'Reference block removed.');
-  updateUI();
-});
 elements.clear.addEventListener('click', () => {
   machine.points.length = 0;
   machine.report('Point log cleared.');
@@ -407,7 +411,7 @@ function updateConsoleDisplay(m, coordinates) {
 
 function updateUI() {
   const m = machine;
-  workstation.update(scene?.paintWorkstation);
+  workstation.update();
   qualification.update();
   const coordinates = {};
   const tip = m.tipPosition;

@@ -1,10 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { Machine, axisTravel, masterStylus, orientJog, ports, rack, rackCoverOpening, rackSeat, rackSlide, startingPosition, travel, workpiece, worldPosition } from '../src/machine.js';
+import { Machine, axisTravel, masterStylus, orientJog, ports, rack, rackCoverOpening, rackSeat, rackSlide, startingPosition, travel, worldPosition } from '../src/machine.js';
 import { Console } from '../src/console.js';
 import { referenceSphere } from '../src/calibration.js';
 
 const still = { x: 0, y: 0, z: 0 };
+const workpiece = { x:450,y:655,width:100,depth:100,top:82,design:{name:'Test part'},heightAt:(x,y)=>Math.abs(x-450)<=50&&Math.abs(y-655)<=50?82:null };
 function run(machine, predicate, seconds = 125) {
   for (let i = 0; i < seconds * 20 && !predicate(); i++) machine.update(0.05, still);
   assert.ok(predicate(), machine.message);
@@ -140,6 +141,7 @@ test('rack clearance recovery cannot push an interrupted pickup back into its po
 
 test('practice contact is limited to its top, and points keep their original coordinates', () => {
   const m = new Machine();
+  assert.ok(m.installPart(workpiece));
   m.speed = 100;
   for (let i = 0; i < 100; i++) m.update(0.05, { z: -1 });
   assert.equal(m.position.z, workpiece.top);
@@ -157,7 +159,7 @@ test('the master gauge length changes only the tip readout and every ruby clears
   assert.equal(masterStylus.componentLength, 63.5);
   const m = new Machine();
   m.loaded = masterStylus.id;
-  m.artifact = false;
+  m.installPart(null);
   m.speed = 100;
   for (let i = 0; i < 100; i++) m.update(0.05, { z: -1 });
   assert.equal(m.tipPosition.z, 0);

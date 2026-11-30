@@ -421,8 +421,6 @@
   margin-top: 10px;
 }
 #machine-info .point-log { grid-column: auto; }
-#machine-info .artifact-option { display: flex; align-items: center; gap: 5px; margin-top: 8px; font-size: 12px; }
-#machine-info .artifact-option input { accent-color: var(--blue); }
 
 @container (max-width: 550px) {
   .touch-utilities .tool-control svg:first-child { display: none; }

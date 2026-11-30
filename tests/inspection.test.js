@@ -1,11 +1,18 @@
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
-import { Machine, masterStylus, workpiece } from '../src/machine.js';
-import { defaultPlan, inspectionBlocker, inspectionResults, practicePlan, runInspection, savedPlan } from '../src/inspection.js';
+import { Machine, masterStylus } from '../src/machine.js';
+import { defaultPlan, inspectionBlocker, inspectionResults, runInspection, savedPlan } from '../src/inspection.js';
+import { newPart, newBody, placePart } from '../src/part-model.js';
 import { alignedPoint, alignmentFrame, defaultAlignment, manualAlignmentFromPoints } from '../src/alignment.js';
+
+const workpiece = {x:450,y:655,top:82};
+const fixture = () => placePart({name:'Test part',bodies:[{...newBody(),size:{width:280,height:82,depth:190}}]},workpiece.x,workpiece.y);
+const practicePlan = () => ({...defaultPlan(),name:'Test inspection',alignment:{...defaultAlignment(),preset:true},
+  features:{point:true,plane:true},checks:{height:true,variation:true}});
 
 test('the practice inspection uses the mounted stylus offset and records fixture and machine coordinates', () => {
   const machine = new Machine();
+  assert.ok(machine.installPart(fixture()));
   machine.loaded = masterStylus.id;
   machine.speed = 100;
   const plan = practicePlan();
@@ -25,12 +32,13 @@ test('the practice inspection uses the mounted stylus offset and records fixture
 
 test('inspection checks the plan and machine state before scheduling motion', () => {
   const machine = new Machine();
+  assert.ok(machine.installPart(fixture()));
   assert.match(inspectionBlocker(machine, defaultPlan()), /alignment/);
   assert.equal(runInspection(machine, { ...practicePlan(), clearance: 0 }), null);
-  machine.artifact = false;
+  machine.installPart(null);
   assert.equal(runInspection(machine, practicePlan()), null);
-  assert.match(machine.message, /reference block/);
-  machine.artifact = true;
+  assert.match(machine.message, /Place a part/);
+  machine.installPart(fixture());
   machine.loaded = null;
   assert.match(inspectionBlocker(machine, practicePlan()), /Mount a stylus/);
   machine.loaded = 1;
@@ -41,6 +49,7 @@ test('inspection checks the plan and machine state before scheduling motion', ()
 
 test('interrupted inspections preserve completed samples and withhold characteristic results', () => {
   const machine = new Machine();
+  assert.ok(machine.installPart(fixture()));
   machine.speed = 100;
   const run = runInspection(machine, practicePlan());
   for (let i = 0; i < 1000 && !run.samples.length; i++) machine.update(.05, {});
@@ -69,13 +78,14 @@ test('base alignment uses defined datums for reporting and migrates the referenc
     planar: 'fixture-y', planarAxis: '+X', x: 'point', y: 'point', z: 'plane' };
   assert.equal(alignmentFrame(plan.alignment, { ...plan.features, point: false }), null);
   const machine = new Machine();
+  assert.ok(machine.installPart(fixture()));
   machine.speed = 100;
   const run = runInspection(machine, plan);
   for (let i = 0; i < 1000 && machine.plan; i++) machine.update(.05, {});
   assert.equal(run.state, 'complete');
   assert.equal(run.nominalHeight, 0);
-  assert.ok(Math.abs(run.samples[1].x + 57) < 1e-9);
-  assert.ok(Math.abs(run.samples[1].y - 56) < 1e-9);
+  assert.ok(Math.abs(run.samples[1].x - (run.targets[1].y - workpiece.y)) < 1e-9);
+  assert.ok(Math.abs(run.samples[1].y + (run.targets[1].x - workpiece.x)) < 1e-9);
   assert.equal(run.samples[1].z, 0);
   assert.equal(inspectionResults(run)[0].pass, true);
 });
@@ -83,12 +93,24 @@ test('base alignment uses defined datums for reporting and migrates the referenc
 test('manual base alignment uses two distinct saved touches on the block top', () => {
   const first = { x: workpiece.x - 20, y: workpiece.y, z: workpiece.top, kind: 'Measurement' };
   const second = { ...first, y: first.y + 50 };
-  assert.equal(manualAlignmentFromPoints([first, first, { ...second, kind: 'Intermediate' }]), null);
-  const measured = manualAlignmentFromPoints([first, second]);
+  assert.equal(manualAlignmentFromPoints([first, first, { ...second, kind: 'Intermediate' }],fixture()), null);
+  const measured = manualAlignmentFromPoints([first, second],fixture());
   assert.ok(measured);
   const plan = savedPlan({ ...practicePlan(), alignment: { ...defaultAlignment(), manual: true, measured } });
-  const relative = alignedPoint(second, alignmentFrame(plan.alignment, plan.features), true);
+  const relative = alignedPoint(second, alignmentFrame(plan.alignment, plan.features,fixture()), true);
   assert.equal(relative.x, 50);
   assert.ok(Math.abs(relative.y) < 1e-9);
   assert.equal(relative.z, 0);
+});
+
+test('machined holes affect the real contact surface and mating adds a solid', () => {
+  const part=newPart();
+  part.bodies[0].holes.push({face:'top',u:0,v:0,diameter:14,depth:10,through:true});
+  const stock=placePart(part,450,655);
+  assert.equal(stock.heightAt(450,655),null);
+  assert.equal(stock.heightAt(466,655),stock.top);
+  part.bodies.push(newBody('cylinder',{parent:0,face:'top',source:'bottom',u:18,v:0,twist:0}));
+  const built=placePart(part,450,655);
+  assert.equal(built.top,82);
+  assert.equal(built.group.children.length,2);
 });

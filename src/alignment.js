@@ -1,5 +1,3 @@
-import { workpiece } from './machine.js';
-
 export const alignmentAxes = { spatial: ['+Z', '-Z'], planar: ['+X', '+Y', '-X', '-Y'] };
 
 export const alignmentFields = {
@@ -12,7 +10,7 @@ export const alignmentFields = {
 
 export const alignmentReferences = {
   point: 'Top point', plane: 'Top plane',
-  'fixture-x': 'Reference block X direction', 'fixture-y': 'Reference block Y direction',
+  'fixture-x': 'Placed part X direction', 'fixture-y': 'Placed part Y direction',
 };
 
 export function defaultAlignment() {
@@ -44,23 +42,25 @@ export function availableAlignmentReferences(field, features) {
   return alignmentFields[field].options.filter(ref => ref.startsWith('fixture-') ? features.plane : features[ref]);
 }
 
-export function alignmentFrame(alignment, features) {
+export function alignmentFrame(alignment, features, part) {
+  if (!part) return null;
   if (alignment.manual || !alignment.automatic) return alignment.measured;
-  if (alignment.preset) return { x: workpiece.x, y: workpiece.y, z: 0, heading: 0, vertical: 1 };
+  if (alignment.preset) return { x: part.x, y: part.y, z: 0, heading: 0, vertical: 1 };
   if (!alignment.spatialAxis || !alignment.planarAxis ||
       Object.keys(alignmentFields).some(field => !availableAlignmentReferences(field, features).includes(alignment[field]))) return null;
   const vertical = alignment.spatialAxis === '+Z' ? 1 : -1;
   const angle = { '+X': 0, '+Y': Math.PI / 2, '-X': Math.PI, '-Y': -Math.PI / 2 };
   const direction = alignment.planar === 'fixture-x' ? 0 : Math.PI / 2;
-  return { x: workpiece.x, y: workpiece.y, z: workpiece.top, vertical,
+  return { x: part.x, y: part.y, z: part.top, vertical,
     heading: direction - vertical * angle[alignment.planarAxis] };
 }
 
-export function manualAlignmentFromPoints(points) {
+export function manualAlignmentFromPoints(points, part) {
   const touches = points.filter(point => point.kind === 'Measurement'
-    && Math.abs(point.x - workpiece.x) <= workpiece.width / 2
-    && Math.abs(point.y - workpiece.y) <= workpiece.depth / 2
-    && Math.abs(point.z - workpiece.top) <= .05);
+    && Math.abs(point.x - part.x) <= part.width / 2
+    && Math.abs(point.y - part.y) <= part.depth / 2
+    && Math.abs(point.z - part.top) <= .05
+    && (!part.heightAt || Math.abs((part.heightAt(point.x, point.y) ?? Infinity) - point.z) <= .05));
   const origin = touches[0];
   if (!origin) return null;
   const alongX = touches.find(point => Math.hypot(point.x - origin.x, point.y - origin.y) >= 1);
